@@ -5,6 +5,10 @@ export interface QueueMessage {
   tenantId: string;
   traceId: string;
   enqueuedAt: number;
+  /** Minimal processing context (queue retention is 24h; never secrets). */
+  text?: string;
+  chatId?: string;
+  updateId?: number;
 }
 
 export interface QueueProducer {

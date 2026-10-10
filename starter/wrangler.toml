@@ -19,5 +19,16 @@ APP_ENV = "production"
 MOCK_AI = "true"
 LOG_LEVEL = "info"
 
-# Configure Queue bindings and producer/consumer queue names after creating queues.
-# Keep credentials in Wrangler secrets, not this file.
+# Production queue + schedule. Secrets (TELEGRAM_*, DATABASE_URL) via `wrangler secret put`.
+[[env.production.queues.producers]]
+binding = "TASK_QUEUE"
+queue = "wizard-ops-tasks"
+
+[[env.production.queues.consumers]]
+queue = "wizard-ops-tasks"
+max_batch_size = 5
+max_retries = 3
+dead_letter_queue = "wizard-ops-dead-letter"
+
+[env.production.triggers]
+crons = ["*/2 * * * *"]

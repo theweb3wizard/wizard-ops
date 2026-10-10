@@ -49,7 +49,12 @@ const Ctx = createContext<SessionCtx | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   // Token lives in React state (session memory) only — never localStorage.
-  const [apiBase, setApiBase] = useState('');
+  // Default API base comes from the build (Vercel) or stays blank for same-origin dev.
+  const [apiBase, setApiBase] = useState(
+    typeof import.meta !== 'undefined' && (import.meta.env?.VITE_API_BASE_URL as string | undefined)
+      ? (import.meta.env.VITE_API_BASE_URL as string)
+      : ''
+  );
   const [token, setToken] = useState<string | null>(null);
 
   const value = useMemo<SessionCtx>(() => {

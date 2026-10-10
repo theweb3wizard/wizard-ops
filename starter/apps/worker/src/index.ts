@@ -1,21 +1,32 @@
 import { Hono } from 'hono';
+import { neon } from '@neondatabase/serverless';
 import { TelegramUpdateSchema } from '../../../packages/validation/src/schemas.js';
 import { loadConfig } from '../../../packages/config/src/config.js';
 import { InMemoryStore } from '../../../packages/db/src/store.js';
-import { InMemoryQueue } from '../../../packages/queue/src/queue.js';
+import { PgTaskStore, PgPlaybooks, PgApprovals, PgAudit, PgUsage } from '../../../packages/db/src/pg.js';
+import { InMemoryQueue, type QueueMessage } from '../../../packages/queue/src/queue.js';
 import { createMemorySink } from '../../../packages/observability/src/events.js';
 import { intakeUpdate } from '../../../packages/workflows/src/intake.js';
+import { processTask, MapMessageSource, type ProcessorCtx } from '../../../packages/workflows/src/processor.js';
+import { watchApprovals, sweepTasks } from '../../../packages/workflows/src/watcher.js';
 import { createApi } from './api.js';
 import { PlaybookStore } from '../../../packages/knowledge/src/playbook.js';
 import { ApprovalStore } from '../../../packages/policy/src/approvals.js';
 import { AuditLog } from '../../../packages/observability/src/audit.js';
 import { UsageLedger } from '../../../packages/observability/src/usage.js';
+import { MetricsBoard } from '../../../packages/observability/src/metrics.js';
 import { SwitchState } from '../../../packages/policy/src/switches.js';
 import { MembershipStore } from '../../../packages/policy/src/memberships.js';
+import { BudgetLedger } from '../../../packages/policy/src/budget.js';
+import { RateLimiter } from '../../../packages/policy/src/rateLimit.js';
+import { MockClassificationProvider, MockDraftProvider } from '../../../packages/models/src/providers.js';
+import { LiveTelegramAdapter } from '../../../packages/telegram/src/adapter.js';
+import { SafeSender } from '../../../packages/telegram/src/sender.js';
 
 type Env = {
   TELEGRAM_WEBHOOK_SECRET?: string;
   TELEGRAM_BOT_ID?: string;
+  TELEGRAM_BOT_TOKEN?: string;
   MOCK_AI?: string;
   APP_ENV?: string;
   OPENAI_API_KEY?: string;
@@ -25,12 +36,12 @@ type Env = {
   DEFAULT_TENANT_MONTHLY_AI_BUDGET_USD?: string;
   MAX_MODEL_CALLS_PER_TASK?: string;
   MAX_OUTPUT_TOKENS?: string;
+  TASK_QUEUE?: Queue<QueueMessage>;
 };
 
 const app = new Hono<{ Bindings: Env }>();
 
-// Phase 1 durable intake (local stand-ins). Production (Phase 8) replaces these
-// with Neon PostgreSQL + Cloudflare Queues behind the same interfaces.
+// Local/test stand-ins. Cloudflare requests with a DATABASE_URL binding use Neon instead.
 const store = new InMemoryStore();
 const queue = new InMemoryQueue();
 const sink = createMemorySink();
@@ -62,10 +73,60 @@ function getConfig(c: { env: Env }) {
   });
 }
 
+function liveStores(env: Env) {
+  const sql = neon(env.DATABASE_URL as string);
+  return {
+    store: new PgTaskStore(sql),
+    playbooks: new PgPlaybooks(sql),
+    approvals: new PgApprovals(sql),
+    audit: new PgAudit(sql),
+    usage: new PgUsage(sql),
+  };
+}
+
+function buildCtx(env: Env, deps: ReturnType<typeof liveStores>, transport: LiveTelegramAdapter): ProcessorCtx {
+  const sw = new SwitchState();
+  const budgets = new BudgetLedger(
+    Number(env.DEFAULT_TENANT_MONTHLY_AI_BUDGET_USD ?? 5),
+    Number(env.GLOBAL_DAILY_AI_BUDGET_USD ?? 2)
+  );
+  const limiter = new RateLimiter(100);
+  const sender = new SafeSender(transport, deps.approvals, deps.audit, sw, { switches: sw, budgets, limiter });
+  return {
+    store: deps.store,
+    playbooks: deps.playbooks,
+    approvals: deps.approvals,
+    audit: deps.audit,
+    usage: deps.usage,
+    budgets,
+    switches: sw,
+    guardDeps: { switches: sw, budgets, limiter },
+    limiter,
+    sender,
+    classifier: new MockClassificationProvider(),
+    classifierFallback: new MockClassificationProvider(),
+    drafter: new MockDraftProvider(),
+    messages: new MapMessageSource(),
+    metrics: new MetricsBoard(),
+    settings: {
+      autoReplyEnabled: false,
+      responseStyle: 'clear and helpful',
+      processorRole: 'owner',
+      processorId: 'cf-worker',
+    },
+  };
+}
+
 app.get('/health', (c) => {
   try {
     const cfg = getConfig(c);
-    return c.json({ ok: true, app: 'wizard-ops', mode: cfg.MOCK_AI ? 'mock' : 'live', env: cfg.APP_ENV });
+    return c.json({
+      ok: true,
+      app: 'wizard-ops',
+      mode: cfg.MOCK_AI ? 'mock' : 'live',
+      env: cfg.APP_ENV,
+      db: c.env.DATABASE_URL ? 'neon' : 'memory',
+    });
   } catch {
     // Do not leak config details; signal misconfiguration without side effects.
     return c.json({ ok: false, error: 'misconfigured' }, 503);
@@ -99,11 +160,24 @@ app.post('/webhooks/telegram', async (c) => {
     return c.json({ ok: false, error: 'invalid_update' }, 400);
   }
 
-  // Durable intake: dedupe + task + queue (outbox recovery inside).
+  // Durable intake: Neon-backed when DATABASE_URL is bound, memory otherwise.
+  // Publishes to the Cloudflare Queue when bound; outbox recovery inside.
   // Do not send a message or take moderation action from this webhook handler.
+  if (c.env.DATABASE_URL) {
+    const deps = liveStores(c.env);
+    const outcome = await intakeUpdate(raw, { store: deps.store, queue: new CfQueue(c.env), sink, botId: cfg.TELEGRAM_BOT_ID });
+    if (!outcome.accepted) {
+      // DB unavailable: not durably accepted; Telegram will retry.
+      return c.json({ ok: false, error: outcome.error }, 503);
+    }
+    if (outcome.taskId) {
+      return c.json({ ok: true, taskId: outcome.taskId, duplicate: outcome.duplicate });
+    }
+    return c.json({ ok: true, ignored: true, duplicate: outcome.duplicate });
+  }
+
   const outcome = await intakeUpdate(raw, { store, queue, sink, botId: cfg.TELEGRAM_BOT_ID });
   if (!outcome.accepted) {
-    // DB unavailable: not durably accepted; Telegram will retry.
     return c.json({ ok: false, error: outcome.error }, 503);
   }
   if (outcome.taskId) {
@@ -112,4 +186,53 @@ app.post('/webhooks/telegram', async (c) => {
   return c.json({ ok: true, ignored: true, duplicate: outcome.duplicate });
 });
 
-export default app;
+class CfQueue {
+  constructor(private env: Env) {}
+  async publish(msg: QueueMessage): Promise<void> {
+    if (!this.env.TASK_QUEUE) throw new Error('queue_unavailable');
+    await this.env.TASK_QUEUE.send(msg);
+  }
+}
+
+async function processOne(env: Env, msg: QueueMessage): Promise<void> {
+  if (!env.DATABASE_URL || !env.TELEGRAM_BOT_TOKEN) throw new Error('cf_misconfigured');
+  const deps = liveStores(env);
+  const transport = new LiveTelegramAdapter(env.TELEGRAM_BOT_TOKEN);
+  const ctx = buildCtx(env, deps, transport);
+  if (msg.text && msg.chatId && msg.updateId !== undefined) {
+    (ctx.messages as MapMessageSource).set(msg.taskId, { text: msg.text, chatId: msg.chatId, updateId: msg.updateId });
+  }
+  await processTask(msg.taskId, 'cf-queue', ctx);
+}
+
+// Cloudflare Queue consumer (at-least-once; idempotency keys make redelivery safe).
+async function queueHandler(batch: MessageBatch<QueueMessage>, env: Env): Promise<void> {
+  for (const m of batch.messages) {
+    try {
+      await processOne(env, m.body);
+      m.ack();
+    } catch {
+      m.retry();
+    }
+  }
+}
+
+// Cloudflare cron: approved-action execution + lease/retry sweep.
+async function scheduledHandler(env: Env): Promise<void> {
+  if (!env.DATABASE_URL || !env.TELEGRAM_BOT_TOKEN) return;
+  const deps = liveStores(env);
+  const transport = new LiveTelegramAdapter(env.TELEGRAM_BOT_TOKEN);
+  const sw = new SwitchState();
+  const budgets = new BudgetLedger(5, 2);
+  const limiter = new RateLimiter(100);
+  const sender = new SafeSender(transport, deps.approvals, deps.audit, sw, { switches: sw, budgets, limiter });
+  await watchApprovals({ tasks: deps.store, approvals: deps.approvals, playbooks: deps.playbooks, sender });
+  await sweepTasks(deps.store);
+}
+
+const workerApp = Object.assign(app, {
+  queue: queueHandler,
+  scheduled: (_event: ScheduledEvent, env: Env, _ctx: ExecutionContext) => scheduledHandler(env),
+});
+
+export default workerApp;

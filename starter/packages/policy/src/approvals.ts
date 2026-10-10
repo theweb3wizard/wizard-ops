@@ -134,6 +134,10 @@ export class ApprovalStore {
     return [...this.items.values()].filter((r) => r.tenantId === tenantId && r.status === 'pending');
   }
 
+  pendingApproved(): ApprovalRecord[] {
+    return [...this.items.values()].filter((r) => r.status === 'approved');
+  }
+
   deleteTenant(tenantId: string): number {
     let n = 0;
     for (const [id, r] of this.items) {

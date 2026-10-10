@@ -217,6 +217,19 @@ export class PgPlaybooks {
     return toEntry(rows[0]);
   }
 
+  async edit(tenantId: string, id: string, editor: string, patch: { title?: string; content?: string }, now?: number): Promise<PlaybookEntry> {
+    void now;
+    const cur = await this.get(tenantId, id);
+    if (!cur) throw new Error('entry_not_found');
+    if (cur.status === 'archived') throw new Error('entry_archived');
+    const title = (patch.title ?? cur.title).slice(0, 200);
+    const content = (patch.content ?? cur.content).slice(0, 8000);
+    if (!content.trim()) throw new Error('invalid_entry:empty');
+    const rows = await this.sql`UPDATE playbook_entries SET title = ${title}, content = ${content}, version = version + 1,
+      status = 'draft', updated_at = now() WHERE id = ${id} AND tenant_id = ${tenantId} RETURNING *`;
+    return toEntry(rows[0]);
+  }
+
   async get(tenantId: string, id: string): Promise<PlaybookEntry | null> {
     const rows = await this.sql`SELECT * FROM playbook_entries WHERE id = ${id} AND tenant_id = ${tenantId} LIMIT 1`;
     return rows[0] ? toEntry(rows[0]) : null;
@@ -289,6 +302,11 @@ export class PgApprovals {
 
   async pendingForTenant(tenantId: string): Promise<ApprovalRecord[]> {
     const rows = await this.sql`SELECT * FROM approvals WHERE tenant_id = ${tenantId} AND status = 'pending' ORDER BY created_at DESC LIMIT 100`;
+    return rows.map(toApproval);
+  }
+
+  async pendingApproved(): Promise<ApprovalRecord[]> {
+    const rows = await this.sql`SELECT * FROM approvals WHERE status = 'approved' ORDER BY created_at ASC LIMIT 50`;
     return rows.map(toApproval);
   }
 }

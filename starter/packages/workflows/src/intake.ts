@@ -154,7 +154,15 @@ export async function intakeUpdate(raw: unknown, deps: IntakeDeps): Promise<Inta
     });
 
     try {
-      await deps.queue.publish({ taskId: task.id, tenantId: conn.tenantId, traceId, enqueuedAt: t });
+      await deps.queue.publish({
+        taskId: task.id,
+        tenantId: conn.tenantId,
+        traceId,
+        enqueuedAt: t,
+        text: norm.text ?? undefined,
+        chatId: norm.chatId ?? undefined,
+        updateId: norm.updateId,
+      });
       await deps.store.transitionTask(task.id, 'queued', t);
       deps.sink.emit({ traceId, event: 'task_enqueued', taskId: task.id, tenantId: conn.tenantId, at: t });
     } catch {

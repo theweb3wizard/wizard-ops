@@ -24,6 +24,7 @@ export interface TaskStorePort {
 export interface PlaybookPort {
   create(args: { tenantId: string; title: string; content: string; category?: string; source?: string; createdBy?: string | null; now?: number }): Maybe<PlaybookEntry>;
   approve(tenantId: string, id: string, approver: string, now?: number): Maybe<PlaybookEntry>;
+  edit(tenantId: string, id: string, editor: string, patch: { title?: string; content?: string }, now?: number): Maybe<PlaybookEntry>;
   get(tenantId: string, id: string): Maybe<PlaybookEntry | null>;
   approvedForTenant(tenantId: string): Maybe<PlaybookEntry[]>;
   versionsFor?(tenantId: string, id: string): Maybe<EntryVersion[]>;
@@ -36,6 +37,8 @@ export interface ApprovalPort {
   reject(tenantId: string, id: string, approver: string, role: string, now?: number): Maybe<ApprovalRecord>;
   consumeForExecution(args: { tenantId: string; approvalId: string; taskId: string; action: string; actualArgs: Record<string, unknown>; now?: number }): Maybe<ApprovalRecord>;
   pendingForTenant(tenantId: string): Maybe<ApprovalRecord[]>;
+  /** Approved-but-unexecuted rows for the scheduled watcher (any tenant). */
+  pendingApproved(): Maybe<ApprovalRecord[]>;
 }
 
 export interface AuditPort {
