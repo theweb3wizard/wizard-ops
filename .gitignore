@@ -1,0 +1,16 @@
+# Wizard Ops — local files, never committed
+.env
+.dev.vars
+node_modules/
+dist/
+.wrangler/
+coverage/
+*.log
+.DS_Store
+
+# Dashboard build output and deps
+apps/dashboard/dist/
+apps/dashboard/node_modules/
+
+# OS noise
+Thumbs.db

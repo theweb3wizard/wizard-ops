@@ -1,0 +1,23 @@
+name = "wizard-ops-worker"
+main = "apps/worker/src/index.ts"
+compatibility_date = "2026-10-10"
+
+[vars]
+APP_ENV = "development"
+MOCK_AI = "true"
+LOG_LEVEL = "info"
+
+# Staging / production keep mock mode ON until Phase 4 live adapter is verified.
+# Set secrets via `wrangler secret put`, never in this file.
+[env.staging.vars]
+APP_ENV = "staging"
+MOCK_AI = "true"
+LOG_LEVEL = "info"
+
+[env.production.vars]
+APP_ENV = "production"
+MOCK_AI = "true"
+LOG_LEVEL = "info"
+
+# Configure Queue bindings and producer/consumer queue names after creating queues.
+# Keep credentials in Wrangler secrets, not this file.
