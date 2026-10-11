@@ -53,6 +53,7 @@ export interface ClassificationProvider {
 
 export interface DraftProvider {
   readonly name: string;
+  readonly modelId: string;
   draft(input: DraftInput): Promise<DraftResult>;
 }
 
@@ -69,6 +70,7 @@ export class MockClassificationProvider implements ClassificationProvider {
 
 export class MockDraftProvider implements DraftProvider {
   readonly name = 'mock-draft';
+  readonly modelId = 'mock-1.0.0';
   calls = 0;
   async draft(input: DraftInput): Promise<DraftResult> {
     this.calls += 1;
@@ -122,12 +124,14 @@ export class DecisionsApiProvider implements ClassificationProvider {
 /** Live Responses structured-output stub (classification fallback + drafting). */
 export class ResponsesProvider implements ClassificationProvider, DraftProvider {
   readonly name = 'responses-api';
+  readonly modelId: string;
   constructor(
     private apiKey: string | undefined,
     private model = DRAFT_MODEL_DEFAULT,
     private timeoutMs = 10000
   ) {
     if (!apiKey) throw new ProviderError('responses_unavailable:no_key', 'unavailable', false);
+    this.modelId = model;
   }
   async classify(_input: ClassifyInput): Promise<ClassificationResult> {
     void _input;
@@ -176,9 +180,10 @@ export async function classifyWithFallback(
   }
 }
 
-/** Published-rate cost model (standard short-context). Re-check before launch. */
+/** Published-rate cost model (standard short-context). Free legs cost $0. Re-check before launch. */
 export function estimateCostUsd(model: string, inputTokens: number, outputTokens: number): number {
   if (model === 'decisions-api') return (inputTokens / 1_000_000) * 0.1;
+  if (/^(mock|router|cache)/.test(model)) return 0;
   void model;
   return (inputTokens / 1_000_000) * 0.1 + (outputTokens / 1_000_000) * 0.5;
 }

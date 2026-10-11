@@ -1,8 +1,17 @@
-# Wizard Ops — Starter (Phase 0 Baseline)
+# Wizard Ops — product code, dashboard, and ops scripts
 
-Phase 0 deliverable: reproducible local engineering foundation. Mock mode by default. No paid credentials required.
+This folder is the whole product. The worker that reads Telegram, the packages that decide what to do, the manager console, the database migrations, the tests that prove the safety rules, and the scripts that deploy everything.
 
-> Status: scaffold, not production-safe. Do not connect to a real community. See `STARTER_STATUS.md` and `../docs/07_BUILD_ROADMAP.md`.
+> Status: working pilot, live on Cloudflare + Neon. Real Telegram traffic flows through it. The remaining gaps (managed login, supervised pilot with real communities) are listed honestly in `SECURITY_REVIEW.md`.
+
+## Where things run
+
+| Piece                | Live address                                                 | Notes                                                                   |
+| -------------------- | ------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| Worker API + webhook | `https://wizard-ops-worker-production.wizardops.workers.dev` | Webhook, REST API, queue consumer, 2-minute cron watcher                |
+| Manager console      | `https://wizard-ops-console.vercel.app`                      | Pre-pointed at the worker API above                                     |
+| Database             | Neon Postgres project `wizard-ops`                           | 12 tables, migrations in `migrations/`                                  |
+| Bot                  | `@COMMUNITY_WIZARD_BOT` on Telegram                          | Webhook mode in production, polling locally with `scripts/run-live.cjs` |
 
 ## Prerequisites
 
@@ -34,6 +43,88 @@ npm run dev           # wrangler dev (local worker, mock mode)
 
 CI (`.github/workflows/ci.yml`) runs install → typecheck → lint → format:check → test → build.
 
+## Environment variables
+
+All keys live in gitignored `.env` locally and in Cloudflare secret storage in production. Nothing secret is ever committed (CI and local git hooks both check).
+
+| Variable                                                                | Required     | What it is                                                          |
+| ----------------------------------------------------------------------- | ------------ | ------------------------------------------------------------------- |
+| `TELEGRAM_BOT_TOKEN`                                                    | live         | Bot token from BotFather                                            |
+| `TELEGRAM_BOT_ID`                                                       | live         | Numeric bot id (dedupe key scope)                                   |
+| `TELEGRAM_WEBHOOK_SECRET`                                               | staging/prod | Shared secret Telegram sends per webhook call                       |
+| `DATABASE_URL`                                                          | live         | Neon Postgres connection string                                     |
+| `MOCK_AI`                                                               | always       | `true` for deterministic mock brain, `false` for real models        |
+| `MODEL_ROUTER`                                                          | always       | `off` (mock), `openrouter`, or `multi` (Groq + Gemini + OpenRouter) |
+| `GROQ_API_KEY`                                                          | router       | Free key, classifies messages                                       |
+| `GEMINI_API_KEY`                                                        | router       | Free key, writes drafts                                             |
+| `OPENROUTER_API_KEY`                                                    | optional     | Overflow lane for free models                                       |
+| `ROUTER_CLASSIFY_CHAIN`                                                 | router       | Ordered model list for classification                               |
+| `ROUTER_DRAFT_CHAIN`                                                    | router       | Ordered model list for drafting                                     |
+| `GLOBAL_DAILY_AI_BUDGET_USD`                                            | always       | Hard daily ceiling, default 2                                       |
+| `DEFAULT_TENANT_MONTHLY_AI_BUDGET_USD`                                  | always       | Per-community monthly ceiling, default 5                            |
+| `MAX_MODEL_CALLS_PER_TASK`                                              | always       | 1 to 5, default 2                                                   |
+| `MAX_OUTPUT_TOKENS`                                                     | always       | 1 to 2000, default 350                                              |
+| `LOCAL_SINGLE_TENANT`                                                   | local runner | `1` auto-maps unknown chats to the pilot workspace (dev only)       |
+| `TELEGRAM_SEND_LIVE`                                                    | local runner | `1` lets the runner send real Telegram messages                     |
+| `GITHUB_PAT` / `VERCEL_TOKEN` / `NEON_API_KEY` / `CLOUDFLARE_API_TOKEN` | ops scripts  | Operator keys for deploys, never app runtime                        |
+
+Fail-closed rules: live mode without `DATABASE_URL` refuses to boot. Router mode without any provider key throws at startup. Staging and production without a webhook secret return 503 and do nothing.
+
+## Scripts (`scripts/`, all runnable, no secrets inside)
+
+| Script              | What it does                                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------------- |
+| `migrate.cjs`       | Applies `migrations/` in order to Neon                                                        |
+| `run-live.cjs`      | Local runner: Telegram polling, Neon processing, approval watcher, API on :8787               |
+| `test-live.cjs`     | Runs the live-Neon integration test with `DATABASE_URL` from `.env`                           |
+| `e2e-live.cjs`      | Full synthetic path against live infra (intake, draft, approval, send attempt, ledger rows)   |
+| `router-live.cjs`   | Smoke test for real Groq/Gemini keys with synthetic prompts                                   |
+| `cloud-loop.cjs`    | Cloud proof: temp-maps a probe chat, sends via production webhook, verifies Neon rows, unmaps |
+| `probe-webhook.cjs` | Checks webhook secret accept/reject on the live worker                                        |
+| `set-webhook.cjs`   | Points Telegram at a webhook URL                                                              |
+| `cleanup-probe.cjs` | Archives synthetic probe knowledge so it can never be cited                                   |
+| `cf.cjs`            | Runs wrangler with the Cloudflare token from `.env` (plus `secret` subcommand)                |
+| `vc.cjs`            | Runs Vercel deploys with the token from `.env` (scrubbed from output)                         |
+
+## API endpoints (all tenant-scoped, session-checked)
+
+| Method + path                     | Who                            | What                                        |
+| --------------------------------- | ------------------------------ | ------------------------------------------- |
+| `GET /health`                     | anyone                         | Liveness, mode, env, db backend. No secrets |
+| `POST /webhooks/telegram`         | Telegram (secret header)       | Durable intake, dedupe, queue               |
+| `GET /api/status`                 | any member                     | Mode, pause state, pending count, usage     |
+| `GET /api/tasks`                  | any member                     | Task history, filterable by state           |
+| `GET /api/approvals`              | any member                     | Pending approvals                           |
+| `POST /api/approvals/:id/approve` | owner/admin/operator/moderator | Preview first, then confirm with exact args |
+| `POST /api/approvals/:id/reject`  | same                           | Reject with role check                      |
+| `GET /api/knowledge`              | any member                     | Approved entries                            |
+| `POST /api/knowledge`             | owner/admin/operator           | Create draft entry                          |
+| `POST /api/knowledge/:id/approve` | owner/admin                    | Publish an entry                            |
+| `POST /api/pause` / `/api/resume` | owner/admin                    | Stop and resume side effects immediately    |
+| `GET /api/usage`                  | any member                     | Measured calls and estimated cost           |
+| `GET /api/audit`                  | owner/admin/operator           | Consequential action history                |
+
+## Deploying
+
+Worker (Cloudflare), after `npm run` gate passes and `MODEL_ROUTER` is set:
+
+```powershell
+node scripts/cf.cjs secret TELEGRAM_BOT_TOKEN TELEGRAM_BOT_TOKEN --env production
+node scripts/cf.cjs secret DATABASE_URL DATABASE_URL --env production
+# ... same for TELEGRAM_BOT_ID, TELEGRAM_WEBHOOK_SECRET, GROQ_API_KEY, GEMINI_API_KEY
+node scripts/cf.cjs deploy --env production
+node scripts/set-webhook.cjs
+```
+
+Console (Vercel), pre-pointed at the worker:
+
+```powershell
+node scripts/vc.cjs deploy --prod --yes --name wizard-ops-console \
+  --build-env VITE_API_BASE_URL=https://wizard-ops-worker-production.wizardops.workers.dev
+```
+
+The deploy checklist, queue names, cron schedule, costs, and rollback live in `../docs/11_CLOUDFLARE_SETUP.md` and `../docs/09_THREAT_MODEL_AND_OPERATIONS.md`.
+
 ## Environment separation
 
 | Env         | `APP_ENV`     | `MOCK_AI` | Secrets                                    |
@@ -42,7 +133,7 @@ CI (`.github/workflows/ci.yml`) runs install → typecheck → lint → format:c
 | staging     | `staging`     | `true`    | Wrangler secrets / platform secret storage |
 | production  | `production`  | `true`    | Wrangler secrets / platform secret storage |
 
-Live model access (`MOCK_AI=false`) is blocked until Phase 4. The config loader (`packages/config/src/config.ts`) fails closed:
+Live model access (`MOCK_AI=false`) uses the free-model router. The config loader (`packages/config/src/config.ts`) fails closed:
 
 - `MOCK_AI=false` requires `OPENAI_API_KEY` + `DATABASE_URL`, else boot/request returns 503 with no side effects.
 - `staging`/`production` require `TELEGRAM_WEBHOOK_SECRET` + `DATABASE_URL`.
@@ -94,15 +185,9 @@ OPENROUTER_API_KEY=  # optional overflow chain (:free models, data_collection:de
 - Fail closed: router mode with zero provider keys throws at startup.
 - Re-verify live model slugs, limits, and JSON-schema support before pilot (checklist in the report).
 
-## Migrations workflow (documented, not yet automated)
+## Migrations
 
-1. `migrations/0001_initial_schema.sql` is a proposal. Review it before applying.
-2. Apply manually to a dev Neon project:
-   ```powershell
-   # psql $env:DATABASE_URL -f migrations/0001_initial_schema.sql
-   ```
-3. No migration runner is wired yet (Phase 1 adds durable intake + outbox). Never point a dev migration at production.
-4. Record applied migrations in `docs/08_PROGRESS_AND_HANDOFF.md` commands section.
+`node scripts/migrate.cjs` applies `migrations/0001` through `0005` in order to the Neon project in `DATABASE_URL`. It splits statements safely for the Neon driver and prints the resulting tables. Review a migration file before applying it, and never point a dev run at the production database.
 
 ## Health check
 

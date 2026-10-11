@@ -7,7 +7,11 @@ import { PgTaskStore, PgPlaybooks, PgApprovals, PgAudit, PgUsage } from '../../.
 import { InMemoryQueue, type QueueMessage } from '../../../packages/queue/src/queue.js';
 import { createMemorySink } from '../../../packages/observability/src/events.js';
 import { intakeUpdate } from '../../../packages/workflows/src/intake.js';
-import { processTask, MapMessageSource, type ProcessorCtx } from '../../../packages/workflows/src/processor.js';
+import {
+  processTask,
+  MapMessageSource,
+  type ProcessorCtx,
+} from '../../../packages/workflows/src/processor.js';
 import { watchApprovals, sweepTasks } from '../../../packages/workflows/src/watcher.js';
 import { createApi } from './api.js';
 import { PlaybookStore } from '../../../packages/knowledge/src/playbook.js';
@@ -20,6 +24,7 @@ import { MembershipStore } from '../../../packages/policy/src/memberships.js';
 import { BudgetLedger } from '../../../packages/policy/src/budget.js';
 import { RateLimiter } from '../../../packages/policy/src/rateLimit.js';
 import { MockClassificationProvider, MockDraftProvider } from '../../../packages/models/src/providers.js';
+import { createRouterFromEnv } from '../../../packages/models/src/router.js';
 import { LiveTelegramAdapter } from '../../../packages/telegram/src/adapter.js';
 import { SafeSender } from '../../../packages/telegram/src/sender.js';
 
@@ -28,6 +33,14 @@ type Env = {
   TELEGRAM_BOT_ID?: string;
   TELEGRAM_BOT_TOKEN?: string;
   MOCK_AI?: string;
+  MODEL_ROUTER?: string;
+  GROQ_API_KEY?: string;
+  GEMINI_API_KEY?: string;
+  OPENROUTER_API_KEY?: string;
+  ROUTER_CLASSIFY_CHAIN?: string;
+  ROUTER_DRAFT_CHAIN?: string;
+  ROUTER_ALLOW_AUTO_ROUTER?: string;
+  ROUTER_MAX_ATTEMPTS_PER_CALL?: string;
   APP_ENV?: string;
   OPENAI_API_KEY?: string;
   DATABASE_URL?: string;
@@ -84,14 +97,46 @@ function liveStores(env: Env) {
   };
 }
 
-function buildCtx(env: Env, deps: ReturnType<typeof liveStores>, transport: LiveTelegramAdapter): ProcessorCtx {
+function buildCtx(
+  env: Env,
+  deps: ReturnType<typeof liveStores>,
+  transport: LiveTelegramAdapter
+): ProcessorCtx {
   const sw = new SwitchState();
   const budgets = new BudgetLedger(
     Number(env.DEFAULT_TENANT_MONTHLY_AI_BUDGET_USD ?? 5),
     Number(env.GLOBAL_DAILY_AI_BUDGET_USD ?? 2)
   );
   const limiter = new RateLimiter(100);
-  const sender = new SafeSender(transport, deps.approvals, deps.audit, sw, { switches: sw, budgets, limiter });
+  const sender = new SafeSender(transport, deps.approvals, deps.audit, sw, {
+    switches: sw,
+    budgets,
+    limiter,
+  });
+  let classifier: ProcessorCtx['classifier'] = new MockClassificationProvider();
+  const classifierFallback = new MockClassificationProvider();
+  let drafter: ProcessorCtx['drafter'] = new MockDraftProvider();
+  try {
+    const router = createRouterFromEnv(
+      {
+        MODEL_ROUTER: env.MODEL_ROUTER,
+        GROQ_API_KEY: env.GROQ_API_KEY,
+        GEMINI_API_KEY: env.GEMINI_API_KEY,
+        OPENROUTER_API_KEY: env.OPENROUTER_API_KEY,
+        ROUTER_CLASSIFY_CHAIN: env.ROUTER_CLASSIFY_CHAIN,
+        ROUTER_DRAFT_CHAIN: env.ROUTER_DRAFT_CHAIN,
+        ROUTER_ALLOW_AUTO_ROUTER: env.ROUTER_ALLOW_AUTO_ROUTER,
+        ROUTER_MAX_ATTEMPTS_PER_CALL: env.ROUTER_MAX_ATTEMPTS_PER_CALL,
+      },
+      deps.usage
+    );
+    if (router) {
+      classifier = router.classifier;
+      drafter = router.drafter;
+    }
+  } catch {
+    // Router misconfigured: deterministic mock floor stays in place.
+  }
   return {
     store: deps.store,
     playbooks: deps.playbooks,
@@ -103,9 +148,9 @@ function buildCtx(env: Env, deps: ReturnType<typeof liveStores>, transport: Live
     guardDeps: { switches: sw, budgets, limiter },
     limiter,
     sender,
-    classifier: new MockClassificationProvider(),
-    classifierFallback: new MockClassificationProvider(),
-    drafter: new MockDraftProvider(),
+    classifier,
+    classifierFallback,
+    drafter,
     messages: new MapMessageSource(),
     metrics: new MetricsBoard(),
     settings: {
@@ -165,7 +210,12 @@ app.post('/webhooks/telegram', async (c) => {
   // Do not send a message or take moderation action from this webhook handler.
   if (c.env.DATABASE_URL) {
     const deps = liveStores(c.env);
-    const outcome = await intakeUpdate(raw, { store: deps.store, queue: new CfQueue(c.env), sink, botId: cfg.TELEGRAM_BOT_ID });
+    const outcome = await intakeUpdate(raw, {
+      store: deps.store,
+      queue: new CfQueue(c.env),
+      sink,
+      botId: cfg.TELEGRAM_BOT_ID,
+    });
     if (!outcome.accepted) {
       // DB unavailable: not durably accepted; Telegram will retry.
       return c.json({ ok: false, error: outcome.error }, 503);
@@ -200,7 +250,11 @@ async function processOne(env: Env, msg: QueueMessage): Promise<void> {
   const transport = new LiveTelegramAdapter(env.TELEGRAM_BOT_TOKEN);
   const ctx = buildCtx(env, deps, transport);
   if (msg.text && msg.chatId && msg.updateId !== undefined) {
-    (ctx.messages as MapMessageSource).set(msg.taskId, { text: msg.text, chatId: msg.chatId, updateId: msg.updateId });
+    (ctx.messages as MapMessageSource).set(msg.taskId, {
+      text: msg.text,
+      chatId: msg.chatId,
+      updateId: msg.updateId,
+    });
   }
   await processTask(msg.taskId, 'cf-queue', ctx);
 }
@@ -225,14 +279,18 @@ async function scheduledHandler(env: Env): Promise<void> {
   const sw = new SwitchState();
   const budgets = new BudgetLedger(5, 2);
   const limiter = new RateLimiter(100);
-  const sender = new SafeSender(transport, deps.approvals, deps.audit, sw, { switches: sw, budgets, limiter });
+  const sender = new SafeSender(transport, deps.approvals, deps.audit, sw, {
+    switches: sw,
+    budgets,
+    limiter,
+  });
   await watchApprovals({ tasks: deps.store, approvals: deps.approvals, playbooks: deps.playbooks, sender });
   await sweepTasks(deps.store);
 }
 
 const workerApp = Object.assign(app, {
   queue: queueHandler,
-  scheduled: (_event: ScheduledEvent, env: Env, _ctx: ExecutionContext) => scheduledHandler(env),
+  scheduled: (_event: ScheduledEvent, env: Env) => scheduledHandler(env),
 });
 
 export default workerApp;

@@ -17,6 +17,7 @@ LOG_LEVEL = "info"
 [env.production.vars]
 APP_ENV = "production"
 MOCK_AI = "true"
+MODEL_ROUTER = "multi"
 LOG_LEVEL = "info"
 
 # Production queue + schedule. Secrets (TELEGRAM_*, DATABASE_URL) via `wrangler secret put`.

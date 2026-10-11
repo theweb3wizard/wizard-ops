@@ -17,17 +17,29 @@ async function main() {
   const sql = neon(env.DATABASE_URL);
   await sql`INSERT INTO telegram_connections (tenant_id, bot_id, chat_id, status) VALUES (${TENANT}, ${BOT}, ${CHAT}, 'active') ON CONFLICT (bot_id, chat_id) DO UPDATE SET status='active', tenant_id=${TENANT}`;
   console.log('probe_chat_mapped=yes');
-  const updateId = 770002;
-  const update = { update_id: updateId, message: { message_id: updateId, chat: { id: Number(CHAT) }, from: { id: 4242 }, text: 'cloud loop probe: how do I stake?' } };
+  const updateId = 771000 + Math.floor(Math.random() * 8000);
+  const update = {
+    update_id: updateId,
+    message: {
+      message_id: updateId,
+      chat: { id: Number(CHAT) },
+      from: { id: 4242 },
+      text: 'cloud loop probe: how do I stake?',
+    },
+  };
   const r = await fetch('https://wizard-ops-worker-production.wizardops.workers.dev/webhooks/telegram', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Telegram-Bot-Api-Secret-Token': env.TELEGRAM_WEBHOOK_SECRET },
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Telegram-Bot-Api-Secret-Token': env.TELEGRAM_WEBHOOK_SECRET,
+    },
     body: JSON.stringify(update),
   });
   console.log('webhook_status=' + r.status + ' body=' + (await r.text()).slice(0, 200));
   // Give the queue consumer + cron time to run.
   await sleep(45000);
-  const tasks = await sql`SELECT state FROM tasks WHERE idempotency_key = ${'tg:' + BOT + ':' + updateId} LIMIT 1`;
+  const tasks =
+    await sql`SELECT state FROM tasks WHERE idempotency_key = ${'tg:' + BOT + ':' + updateId} LIMIT 1`;
   console.log('neon_task_state=' + (tasks[0] && tasks[0].state));
   const audit = await sql`SELECT COUNT(*)::text AS n FROM action_log WHERE tenant_id = ${TENANT}`;
   console.log('neon_audit_rows=' + audit[0].n);

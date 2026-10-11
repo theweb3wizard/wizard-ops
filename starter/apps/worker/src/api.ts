@@ -2,7 +2,13 @@ import { Hono } from 'hono';
 import { loadConfig } from '../../../packages/config/src/config.js';
 import type { MembershipStore } from '../../../packages/policy/src/memberships.js';
 import { canApprove, type Role } from '../../../packages/policy/src/roles.js';
-import type { TaskStorePort, PlaybookPort, ApprovalPort, AuditPort, UsagePort } from '../../../packages/db/src/ports.js';
+import type {
+  TaskStorePort,
+  PlaybookPort,
+  ApprovalPort,
+  AuditPort,
+  UsagePort,
+} from '../../../packages/db/src/ports.js';
 import type { SwitchState } from '../../../packages/policy/src/switches.js';
 import { DevStubSessions, type Session } from '../../../packages/auth/src/sessions.js';
 import type { TaskState } from '../../../packages/domain/src/types.js';
@@ -81,12 +87,24 @@ export function createApi(deps: ApiDeps) {
       'rejected',
       'failed',
     ];
-    const all: Array<{ id: string; state: string; attempts: number; errorCode: string | null; createdAt: number }> = [];
+    const all: Array<{
+      id: string;
+      state: string;
+      attempts: number;
+      errorCode: string | null;
+      createdAt: number;
+    }> = [];
     for (const st of states) {
       for (const t of await deps.store.listByState(st)) {
         if (t.tenantId !== s.tenantId) continue;
         if (state && t.state !== state) continue;
-        all.push({ id: t.id, state: t.state, attempts: t.attempts, errorCode: t.errorCode, createdAt: t.createdAt });
+        all.push({
+          id: t.id,
+          state: t.state,
+          attempts: t.attempts,
+          errorCode: t.errorCode,
+          createdAt: t.createdAt,
+        });
       }
     }
     return c.json({ ok: true, tasks: all.slice(0, 100) });
@@ -127,7 +145,10 @@ export function createApi(deps: ApiDeps) {
     const f = forbidden(c, s, ['owner', 'admin', 'operator', 'moderator']);
     if (f) return f;
     try {
-      return c.json({ ok: true, approval: await deps.approvals.reject(s.tenantId, c.req.param('id'), s.userId, s.role) });
+      return c.json({
+        ok: true,
+        approval: await deps.approvals.reject(s.tenantId, c.req.param('id'), s.userId, s.role),
+      });
     } catch (e) {
       return c.json({ ok: false, error: e instanceof Error ? e.message : 'failed' }, 409);
     }
@@ -142,7 +163,11 @@ export function createApi(deps: ApiDeps) {
     const s = c.get('session');
     const f = forbidden(c, s, ['owner', 'admin', 'operator']);
     if (f) return f;
-    const body = (await c.req.json().catch(() => ({}))) as { title?: string; content?: string; category?: string };
+    const body = (await c.req.json().catch(() => ({}))) as {
+      title?: string;
+      content?: string;
+      category?: string;
+    };
     try {
       const e = await deps.playbooks.create({
         tenantId: s.tenantId,
@@ -162,7 +187,10 @@ export function createApi(deps: ApiDeps) {
     const f = forbidden(c, s, ['owner', 'admin']);
     if (f) return f;
     try {
-      return c.json({ ok: true, entry: await deps.playbooks.approve(s.tenantId, c.req.param('id'), s.userId) });
+      return c.json({
+        ok: true,
+        entry: await deps.playbooks.approve(s.tenantId, c.req.param('id'), s.userId),
+      });
     } catch (e) {
       return c.json({ ok: false, error: e instanceof Error ? e.message : 'failed' }, 409);
     }

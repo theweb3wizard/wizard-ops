@@ -32,13 +32,25 @@ if (cmd === 'secret') {
   }
   const args = ['wrangler', 'secret', 'put', name];
   if (envFlag === '--env' && envName) args.push('--env', envName);
-  const r = spawnSync('npx', args, { cwd: root, env: childEnv, input: value + '\n', encoding: 'utf8', shell: true });
+  const r = spawnSync('npx', args, {
+    cwd: root,
+    env: childEnv,
+    input: value + '\n',
+    encoding: 'utf8',
+    shell: true,
+  });
   console.log((r.stdout || '').slice(-800));
   console.log('cf_secret_exit=' + r.status);
   process.exit(r.status ?? 1);
 }
 
-const r = spawnSync('npx', ['wrangler', cmd, ...rest], { cwd: root, env: childEnv, encoding: 'utf8', shell: true, maxBuffer: 4 * 1024 * 1024 });
+const r = spawnSync('npx', ['wrangler', cmd, ...rest], {
+  cwd: root,
+  env: childEnv,
+  encoding: 'utf8',
+  shell: true,
+  maxBuffer: 4 * 1024 * 1024,
+});
 console.log((r.stdout || '').slice(-3000));
 console.log((r.stderr || '').slice(-1500));
 console.log('cf_exit=' + r.status);

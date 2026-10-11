@@ -59,8 +59,7 @@ export interface ProcessorCtx {
 }
 
 export type ProcessOutcome =
-  | { done: true; state: string; detail: string }
-  | { done: false; reason: 'busy' | 'not_found' | 'terminal' };
+  { done: true; state: string; detail: string } | { done: false; reason: 'busy' | 'not_found' | 'terminal' };
 
 /**
  * Bounded task processor: claim -> gate -> classify/retrieve/draft -> authorize ->
@@ -75,7 +74,8 @@ export async function processTask(
 ): Promise<ProcessOutcome> {
   const task = await ctx.store.getTask(taskId);
   if (!task) return { done: false, reason: 'not_found' };
-  if (['completed', 'ignored', 'rejected', 'failed'].includes(task.state)) return { done: false, reason: 'terminal' };
+  if (['completed', 'ignored', 'rejected', 'failed'].includes(task.state))
+    return { done: false, reason: 'terminal' };
 
   const claimed = await ctx.store.claimTask(taskId, workerId, now);
   if (!claimed) return { done: false, reason: 'busy' };

@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import type { UsagePort } from '../../db/src/ports.js';import {
+import type { UsagePort } from '../../db/src/ports.js';
+import {
   ClassificationSchema,
   type ClassificationProvider,
   type ClassificationResult,
@@ -37,10 +38,10 @@ export const RouterConfigSchema = z.object({
   OPENROUTER_APP_TITLE: z.string().default('Wizard Ops'),
   ROUTER_CLASSIFY_CHAIN: z
     .string()
-    .default('openai/gpt-oss-20b,liquid/lfm-2.5-2.6b:free,gemini-2.5-flash-lite'),
+    .default('openai/gpt-oss-20b,gemini:models/gemini-flash-lite-latest,liquid/lfm-2.5-2.6b:free'),
   ROUTER_DRAFT_CHAIN: z
     .string()
-    .default('gemini-2.5-flash-lite,qwen/qwen3.8-27b,nvidia/nemotron-3-super-120b-a12b:free'),
+    .default('gemini:models/gemini-flash-lite-latest,groq:qwen/qwen3.8-27b,qwen/qwen3.8-27b:free'),
   ROUTER_ALLOW_AUTO_ROUTER: z.string().default('true'),
   ROUTER_TIMEOUT_CLASSIFY_MS: z.coerce.number().default(6000),
   ROUTER_TIMEOUT_DRAFT_MS: z.coerce.number().default(10000),
@@ -68,9 +69,10 @@ export function parseChain(raw: string): ChainEntry[] {
     .map((s) => {
       const prefixed = s.match(/^(groq|gemini|openrouter):(.+)$/);
       if (prefixed) return { provider: prefixed[1] as RouterProviderId, model: prefixed[2] };
+      const bare = s.startsWith('models/') ? s.slice('models/'.length) : s;
       if (s.endsWith(':free') || s.startsWith('openrouter/')) return { provider: 'openrouter', model: s };
-      if (s.startsWith('gemini-')) return { provider: 'gemini', model: s };
-      if (/^(openai\/gpt-oss|qwen\/|llama-|meta-llama\/)/.test(s)) return { provider: 'groq', model: s };
+      if (bare.startsWith('gemini-')) return { provider: 'gemini', model: s };
+      if (/^(openai\/gpt-oss|qwen\/|llama-|meta-llama\/)/.test(bare)) return { provider: 'groq', model: s };
       return { provider: 'openrouter', model: s };
     });
 }
@@ -406,6 +408,7 @@ export class RouterClassificationProvider implements ClassificationProvider {
 
 export class RouterDraftProvider implements DraftProvider {
   readonly name = 'router-draft';
+  readonly modelId = 'router-chain';
   constructor(
     private entries: ChainEntry[],
     private shared: RouterShared

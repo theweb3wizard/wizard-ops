@@ -153,7 +153,7 @@ export async function runModelPipeline(args: {
   try {
     args.budgets.reserve(
       args.tenantId,
-      estimateCostUsd('gpt-6-luna', draftTokens, args.caps.maxOutputTokens),
+      estimateCostUsd(args.drafter.modelId, draftTokens, args.caps.maxOutputTokens),
       now
     );
   } catch (e) {
@@ -205,16 +205,17 @@ export async function runModelPipeline(args: {
     }
     const dLatency = Date.now() - dStarted;
     const outTokens = estimateTokens(draft.responseText);
-    args.budgets.reconcile(args.tenantId, estimateCostUsd('gpt-6-luna', draftTokens, outTokens), now);
+    const draftModel = args.drafter.modelId;
+    args.budgets.reconcile(args.tenantId, estimateCostUsd(draftModel, draftTokens, outTokens), now);
     await args.usage.record({
       tenantId: args.tenantId,
       taskId: args.taskId,
-      provider: 'responses-api',
-      model: 'gpt-6-luna',
+      provider: args.drafter.name,
+      model: draftModel,
       callType: 'draft',
       inputTokens: draftTokens,
       outputTokens: outTokens,
-      estimatedCostUsd: estimateCostUsd('gpt-6-luna', draftTokens, outTokens),
+      estimatedCostUsd: estimateCostUsd(draftModel, draftTokens, outTokens),
       latencyMs: dLatency,
       createdAt: now,
     });

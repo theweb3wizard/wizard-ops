@@ -19,7 +19,9 @@ const asRecord = (v: unknown): Record<string, unknown> =>
  * changes, then runs the lease/retry sweep. Single-use + exact-args enforced
  * by the approval store; ambiguous sends are left for explicit reconcile.
  */
-export async function watchApprovals(deps: WatcherDeps): Promise<{ sent: number; applied: number; skipped: number }> {
+export async function watchApprovals(
+  deps: WatcherDeps
+): Promise<{ sent: number; applied: number; skipped: number }> {
   let sent = 0;
   let applied = 0;
   let skipped = 0;

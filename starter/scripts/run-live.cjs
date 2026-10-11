@@ -22,14 +22,14 @@ async function main() {
   const dist = (p) => require(path.join(ROOT, 'dist', p));
 
   const { PgTaskStore, PgPlaybooks, PgApprovals, PgAudit, PgUsage } = dist('packages/db/src/pg.js');
-  const { intakeUpdate, sweepReceived } = dist('packages/workflows/src/intake.js');
+  const { intakeUpdate } = dist('packages/workflows/src/intake.js');
   const { processTask, MapMessageSource } = dist('packages/workflows/src/processor.js');
   const { MockClassificationProvider, MockDraftProvider } = dist('packages/models/src/providers.js');
+  const { createRouterFromEnv } = dist('packages/models/src/router.js');
   const { MockTelegramAdapter, LiveTelegramAdapter } = dist('packages/telegram/src/adapter.js');
   const { SafeSender } = dist('packages/telegram/src/sender.js');
   const { ApprovalStore } = dist('packages/policy/src/approvals.js');
   const { AuditLog } = dist('packages/observability/src/audit.js');
-  const { UsageLedger } = dist('packages/observability/src/usage.js');
   const { MetricsBoard } = dist('packages/observability/src/metrics.js');
   const { BudgetLedger } = dist('packages/policy/src/budget.js');
   const { RateLimiter } = dist('packages/policy/src/rateLimit.js');
@@ -53,7 +53,10 @@ async function main() {
   const switches = new SwitchState();
   const limiter = new RateLimiter(100);
   const members = new MembershipStore();
-  const budgets = new BudgetLedger(Number(env.DEFAULT_TENANT_MONTHLY_AI_BUDGET_USD || 5), Number(env.GLOBAL_DAILY_AI_BUDGET_USD || 2));
+  const budgets = new BudgetLedger(
+    Number(env.DEFAULT_TENANT_MONTHLY_AI_BUDGET_USD || 5),
+    Number(env.GLOBAL_DAILY_AI_BUDGET_USD || 2)
+  );
   budgets.reconcile(TENANT, await usage.totalCostFor(TENANT));
   const metrics = new MetricsBoard();
   const messages = new MapMessageSource();
@@ -68,7 +71,10 @@ async function main() {
   const botId = String(me.result.id);
   console.log('runner_bot=COMMUNITY_WIZARD_BOT live_polling=yes auto_map=' + AUTO_MAP);
 
-  const transport = env.TELEGRAM_SEND_LIVE === '1' ? new LiveTelegramAdapter(env.TELEGRAM_BOT_TOKEN) : new MockTelegramAdapter();
+  const transport =
+    env.TELEGRAM_SEND_LIVE === '1'
+      ? new LiveTelegramAdapter(env.TELEGRAM_BOT_TOKEN)
+      : new MockTelegramAdapter();
   console.log('runner_transport=' + (env.TELEGRAM_SEND_LIVE === '1' ? 'live_telegram' : 'mock_no_sends'));
   const memApprovals = new ApprovalStore();
   const memAudit = new AuditLog();
@@ -76,11 +82,38 @@ async function main() {
   void memApprovals;
   void memAudit;
 
+  let classifier = new MockClassificationProvider();
+  const classifierFallback = new MockClassificationProvider();
+  let drafter = new MockDraftProvider();
+  try {
+    const router = createRouterFromEnv(env, usage);
+    if (router) {
+      classifier = router.classifier;
+      drafter = router.drafter;
+      console.log('runner_brain=free_router');
+    } else {
+      console.log('runner_brain=mock (MODEL_ROUTER=off)');
+    }
+  } catch (e) {
+    console.log('runner_brain=mock (router_unavailable=' + e.message + ')');
+  }
+
   const ctx = {
-    store: tasks, playbooks, approvals, audit, usage, budgets, switches,
-    guardDeps: { switches, budgets, limiter }, limiter, sender,
-    classifier: new MockClassificationProvider(), classifierFallback: new MockClassificationProvider(),
-    drafter: new MockDraftProvider(), messages, metrics,
+    store: tasks,
+    playbooks,
+    approvals,
+    audit,
+    usage,
+    budgets,
+    switches,
+    guardDeps: { switches, budgets, limiter },
+    limiter,
+    sender,
+    classifier,
+    classifierFallback,
+    drafter,
+    messages,
+    metrics,
     settings: {
       autoReplyEnabled: env.AUTO_REPLY === '1',
       responseStyle: 'clear and helpful',
@@ -93,7 +126,14 @@ async function main() {
   const { serve } = require('@hono/node-server');
   const app = new Hono();
   app.route('/api', createApi({ store: tasks, playbooks, approvals, audit, usage, switches, members }));
-  app.get('/health', (c) => c.json({ ok: true, app: 'wizard-ops', mode: 'live-neon', transport: env.TELEGRAM_SEND_LIVE === '1' ? 'live' : 'mock' }));
+  app.get('/health', (c) =>
+    c.json({
+      ok: true,
+      app: 'wizard-ops',
+      mode: 'live-neon',
+      transport: env.TELEGRAM_SEND_LIVE === '1' ? 'live' : 'mock',
+    })
+  );
   serve({ fetch: app.fetch, port: Number(env.PORT || 8787) });
   console.log('runner_api=http://127.0.0.1:' + (env.PORT || 8787));
 
@@ -101,7 +141,9 @@ async function main() {
   async function pollOnce() {
     let updates = [];
     try {
-      const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getUpdates?offset=${offset}&timeout=25`);
+      const r = await fetch(
+        `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/getUpdates?offset=${offset}&timeout=25`
+      );
       const j = await r.json();
       if (!j.ok) {
         console.log('poll_telegram_error=' + JSON.stringify(j).slice(0, 200));
@@ -125,7 +167,10 @@ async function main() {
         }
         const outcome = await intakeUpdate(u, { store: tasks, queue, sink, botId, now: () => Date.now() });
         if (outcome.accepted && outcome.taskId) {
-          const text = u.message && (u.message.text || u.message.caption) ? String(u.message.text || u.message.caption).slice(0, 4000) : '';
+          const text =
+            u.message && (u.message.text || u.message.caption)
+              ? String(u.message.text || u.message.caption).slice(0, 4000)
+              : '';
           messages.set(outcome.taskId, { text, chatId: chatId || 'unknown', updateId: u.update_id });
           const res = await processTask(outcome.taskId, 'runner-1', ctx);
           console.log('task_done state=' + (res.done ? res.state : res.reason));
@@ -148,18 +193,31 @@ async function main() {
         if (a.action === 'reply_approved_faq') {
           const args = a.proposedArgs;
           try {
-            await approvals.consumeForExecution({ tenantId: TENANT, approvalId: a.id, taskId: a.taskId, action: a.action, actualArgs: args });
+            await approvals.consumeForExecution({
+              tenantId: TENANT,
+              approvalId: a.id,
+              taskId: a.taskId,
+              action: a.action,
+              actualArgs: args,
+            });
             await sender.sendOnce({
-              intentKey: 'approval:' + a.id, tenantId: TENANT, taskId: a.taskId, action: 'reply_approved_faq',
+              intentKey: 'approval:' + a.id,
+              tenantId: TENANT,
+              taskId: a.taskId,
+              action: 'reply_approved_faq',
               request: { chatId: String(args.chatId), text: String(args.text) },
-              requesterRole: 'owner', requesterId: String(a.approvedBy || 'manager'),
-              approvalId: a.id, approvalArgs: args,
+              requesterRole: 'owner',
+              requesterId: String(a.approvedBy || 'manager'),
+              approvalId: a.id,
+              approvalArgs: args,
             });
             const t = await tasks.getTask(a.taskId);
             if (t && (t.state === 'needs_approval' || t.state === 'processing')) {
               try {
                 await tasks.transitionTask(a.taskId, 'completed');
-              } catch { /* race safe */ }
+              } catch {
+                /* race safe */
+              }
             }
             console.log('approval_sent task=completed');
           } catch (e) {
@@ -168,12 +226,26 @@ async function main() {
         } else if (a.action === 'publish_playbook_change') {
           try {
             const args = a.proposedArgs;
-            await approvals.consumeForExecution({ tenantId: TENANT, approvalId: a.id, taskId: a.taskId, action: a.action, actualArgs: args });
+            await approvals.consumeForExecution({
+              tenantId: TENANT,
+              approvalId: a.id,
+              taskId: a.taskId,
+              action: a.action,
+              actualArgs: args,
+            });
             if (args.entryId) {
-              await playbooks.edit(TENANT, String(args.entryId), String(a.approvedBy || 'manager'), { title: args.title, content: args.content });
+              await playbooks.edit(TENANT, String(args.entryId), String(a.approvedBy || 'manager'), {
+                title: args.title,
+                content: args.content,
+              });
               await playbooks.approve(TENANT, String(args.entryId), String(a.approvedBy || 'manager'));
             } else {
-              const created = await playbooks.create({ tenantId: TENANT, title: String(args.title || 'Untitled'), content: String(args.content || ''), createdBy: String(a.approvedBy || 'manager') });
+              const created = await playbooks.create({
+                tenantId: TENANT,
+                title: String(args.title || 'Untitled'),
+                content: String(args.content || ''),
+                createdBy: String(a.approvedBy || 'manager'),
+              });
               await playbooks.approve(TENANT, created.id, String(a.approvedBy || 'manager'));
             }
             console.log('playbook_change_applied');
@@ -193,7 +265,9 @@ async function main() {
       for (const t of received) {
         try {
           await tasks.transitionTask(t.id, 'queued');
-        } catch { /* already moved */ }
+        } catch {
+          /* already moved */
+        }
       }
       const r = await tasks.sweep();
       if (r.requeued || r.leaseReleased) console.log('sweep=' + JSON.stringify(r));

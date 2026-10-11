@@ -41,12 +41,31 @@ async function main() {
   const botId = '8844248980';
   const chatId = '999999999';
   await tasks.addConnection({ tenantId: TENANT, botId, chatId, status: 'active' });
-  const created = await playbooks.create({ tenantId: TENANT, title: 'e2e probe note', content: 'Probe content for live path verification.', createdBy: 'e2e' });
+  const created = await playbooks.create({
+    tenantId: TENANT,
+    title: 'e2e probe note',
+    content: 'Probe content for live path verification.',
+    createdBy: 'e2e',
+  });
   await playbooks.approve(TENANT, created.id, 'e2e');
 
   const updateId = 800000 + Math.floor(Math.random() * 9000);
-  const update = { update_id: updateId, message: { message_id: updateId, chat: { id: Number(chatId) }, from: { id: 4242 }, text: 'probe: how do I stake tokens here?' } };
-  const outcome = await intakeUpdate(update, { store: tasks, queue: new InMemoryQueue(), sink: createMemorySink(), botId, now: () => Date.now() });
+  const update = {
+    update_id: updateId,
+    message: {
+      message_id: updateId,
+      chat: { id: Number(chatId) },
+      from: { id: 4242 },
+      text: 'probe: how do I stake tokens here?',
+    },
+  };
+  const outcome = await intakeUpdate(update, {
+    store: tasks,
+    queue: new InMemoryQueue(),
+    sink: createMemorySink(),
+    botId,
+    now: () => Date.now(),
+  });
   console.log('e2e_intake accepted=' + outcome.accepted + ' task=' + (outcome.taskId ? 'yes' : 'none'));
 
   const transport = new LiveTelegramAdapter(env.TELEGRAM_BOT_TOKEN, 15000);
@@ -57,10 +76,21 @@ async function main() {
   const messages = new MapMessageSource();
   messages.set(outcome.taskId, { text: 'probe: how do I stake tokens here?', chatId, updateId });
   const ctx = {
-    store: tasks, playbooks, approvals, audit, usage, budgets, switches,
-    guardDeps: { switches, budgets, limiter }, limiter, sender,
-    classifier: new MockClassificationProvider(), classifierFallback: new MockClassificationProvider(),
-    drafter: new MockDraftProvider(), messages, metrics: new MetricsBoard(),
+    store: tasks,
+    playbooks,
+    approvals,
+    audit,
+    usage,
+    budgets,
+    switches,
+    guardDeps: { switches, budgets, limiter },
+    limiter,
+    sender,
+    classifier: new MockClassificationProvider(),
+    classifierFallback: new MockClassificationProvider(),
+    drafter: new MockDraftProvider(),
+    messages,
+    metrics: new MetricsBoard(),
     settings: { autoReplyEnabled: false, responseStyle: 'clear', processorRole: 'owner', processorId: 'e2e' },
   };
   const res = await processTask(outcome.taskId, 'e2e-1', ctx);
@@ -74,9 +104,15 @@ async function main() {
   // Let sendOnce itself consume the approval (single-use path), exercising the live transport.
   try {
     await sender.sendOnce({
-      intentKey: 'e2e:' + mine.id, tenantId: TENANT, taskId: outcome.taskId, action: 'reply_approved_faq',
+      intentKey: 'e2e:' + mine.id,
+      tenantId: TENANT,
+      taskId: outcome.taskId,
+      action: 'reply_approved_faq',
       request: { chatId, text: mine.proposedArgs.text },
-      requesterRole: 'owner', requesterId: 'e2e-owner', approvalId: mine.id, approvalArgs: mine.proposedArgs,
+      requesterRole: 'owner',
+      requesterId: 'e2e-owner',
+      approvalId: mine.id,
+      approvalArgs: mine.proposedArgs,
     });
     console.log('e2e_send=unexpected_success');
   } catch (e) {

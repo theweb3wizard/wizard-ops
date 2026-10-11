@@ -1,5 +1,11 @@
 /** Neon PostgreSQL adapters implementing the async ports. Row mappers return shared shapes. */
-import { canTransition, MAX_TASK_ATTEMPTS, type StoredTask, type StoredUpdate, type ConnectionRecord } from './store.js';
+import {
+  canTransition,
+  MAX_TASK_ATTEMPTS,
+  type StoredTask,
+  type StoredUpdate,
+  type ConnectionRecord,
+} from './store.js';
 import type { TaskState } from '../../domain/src/types.js';
 import { POLICY_VERSION } from '../../policy/src/registry.js';
 import { canApprove, type Role } from '../../policy/src/roles.js';
@@ -89,26 +95,43 @@ export class PgTaskStore {
     await this.sql`INSERT INTO tenants (id, name) VALUES (${id}, ${name}) ON CONFLICT (id) DO NOTHING`;
   }
 
-  async addConnection(rec: { tenantId: string; botId: string; chatId: string; status: string }): Promise<void> {
+  async addConnection(rec: {
+    tenantId: string;
+    botId: string;
+    chatId: string;
+    status: string;
+  }): Promise<void> {
     await this.sql`INSERT INTO telegram_connections (tenant_id, bot_id, chat_id, status)
       VALUES (${rec.tenantId}, ${rec.botId}, ${rec.chatId}, ${rec.status})
       ON CONFLICT (bot_id, chat_id) DO UPDATE SET status = EXCLUDED.status, tenant_id = EXCLUDED.tenant_id`;
   }
 
   async resolveTenant(botId: string, chatId: string): Promise<ConnectionRecord | null> {
-    const rows = await this.sql`SELECT tenant_id, status FROM telegram_connections WHERE bot_id = ${botId} AND chat_id = ${chatId} LIMIT 1`;
+    const rows = await this
+      .sql`SELECT tenant_id, status FROM telegram_connections WHERE bot_id = ${botId} AND chat_id = ${chatId} LIMIT 1`;
     const r = rows[0] as { tenant_id: string; status: string } | undefined;
-    return r ? { tenantId: r.tenant_id, botId, chatId, status: r.status as ConnectionRecord['status'] } : null;
+    return r
+      ? { tenantId: r.tenant_id, botId, chatId, status: r.status as ConnectionRecord['status'] }
+      : null;
   }
 
-  async insertUpdate(args: { tenantId: string; botId: string; updateId: number; chatId: string; payloadHash: string; now?: number }): Promise<{ row: StoredUpdate; duplicate: boolean }> {
+  async insertUpdate(args: {
+    tenantId: string;
+    botId: string;
+    updateId: number;
+    chatId: string;
+    payloadHash: string;
+    now?: number;
+  }): Promise<{ row: StoredUpdate; duplicate: boolean }> {
     try {
-      const rows = await this.sql`INSERT INTO telegram_updates (tenant_id, bot_id, update_id, chat_id, payload_hash)
+      const rows = await this
+        .sql`INSERT INTO telegram_updates (tenant_id, bot_id, update_id, chat_id, payload_hash)
         VALUES (${args.tenantId}, ${args.botId}, ${args.updateId}, ${args.chatId}, ${args.payloadHash}) RETURNING *`;
       return { row: toUpdate(rows[0]), duplicate: false };
     } catch (e) {
       if (e instanceof Error && 'code' in e && (e as { code: string }).code === '23505') {
-        const rows = await this.sql`SELECT * FROM telegram_updates WHERE bot_id = ${args.botId} AND update_id = ${args.updateId} LIMIT 1`;
+        const rows = await this
+          .sql`SELECT * FROM telegram_updates WHERE bot_id = ${args.botId} AND update_id = ${args.updateId} LIMIT 1`;
         return { row: toUpdate(rows[0]), duplicate: true };
       }
       throw e;
@@ -116,18 +139,26 @@ export class PgTaskStore {
   }
 
   async getUpdateScoped(tenantId: string, botId: string, updateId: number): Promise<StoredUpdate | null> {
-    const rows = await this.sql`SELECT * FROM telegram_updates WHERE bot_id = ${botId} AND update_id = ${updateId} AND tenant_id = ${tenantId} LIMIT 1`;
+    const rows = await this
+      .sql`SELECT * FROM telegram_updates WHERE bot_id = ${botId} AND update_id = ${updateId} AND tenant_id = ${tenantId} LIMIT 1`;
     return rows[0] ? toUpdate(rows[0]) : null;
   }
 
-  async createTask(args: { tenantId: string; updateRowId: string | null; taskType: string; idempotencyKey: string; now?: number }): Promise<{ task: StoredTask; duplicate: boolean }> {
+  async createTask(args: {
+    tenantId: string;
+    updateRowId: string | null;
+    taskType: string;
+    idempotencyKey: string;
+    now?: number;
+  }): Promise<{ task: StoredTask; duplicate: boolean }> {
     try {
       const rows = await this.sql`INSERT INTO tasks (tenant_id, update_row_id, task_type, idempotency_key)
         VALUES (${args.tenantId}, ${args.updateRowId}, ${args.taskType}, ${args.idempotencyKey}) RETURNING *`;
       return { task: toTask(rows[0]), duplicate: false };
     } catch (e) {
       if (e instanceof Error && 'code' in e && (e as { code: string }).code === '23505') {
-        const rows = await this.sql`SELECT * FROM tasks WHERE idempotency_key = ${args.idempotencyKey} LIMIT 1`;
+        const rows = await this
+          .sql`SELECT * FROM tasks WHERE idempotency_key = ${args.idempotencyKey} LIMIT 1`;
         return { task: toTask(rows[0]), duplicate: true };
       }
       throw e;
@@ -187,7 +218,8 @@ export class PgTaskStore {
   }
 
   async listByState(state: TaskState): Promise<StoredTask[]> {
-    const rows = await this.sql`SELECT * FROM tasks WHERE state = ${state} ORDER BY created_at DESC LIMIT 100`;
+    const rows = await this
+      .sql`SELECT * FROM tasks WHERE state = ${state} ORDER BY created_at DESC LIMIT 100`;
     return rows.map(toTask);
   }
 
@@ -201,9 +233,18 @@ export class PgTaskStore {
 export class PgPlaybooks {
   constructor(private sql: Sql) {}
 
-  async create(args: { tenantId: string; title: string; content: string; category?: string; source?: string; createdBy?: string | null; now?: number }): Promise<PlaybookEntry> {
+  async create(args: {
+    tenantId: string;
+    title: string;
+    content: string;
+    category?: string;
+    source?: string;
+    createdBy?: string | null;
+    now?: number;
+  }): Promise<PlaybookEntry> {
     if (!args.title.trim() || !args.content.trim()) throw new Error('invalid_entry:empty');
-    const rows = await this.sql`INSERT INTO playbook_entries (tenant_id, title, content, source, status, version, created_by)
+    const rows = await this
+      .sql`INSERT INTO playbook_entries (tenant_id, title, content, source, status, version, created_by)
       VALUES (${args.tenantId}, ${args.title.slice(0, 200)}, ${args.content.slice(0, 8000)}, ${args.source ?? 'manager'}, 'draft', 1, ${args.createdBy ?? null})
       RETURNING *`;
     return toEntry(rows[0]);
@@ -217,7 +258,13 @@ export class PgPlaybooks {
     return toEntry(rows[0]);
   }
 
-  async edit(tenantId: string, id: string, editor: string, patch: { title?: string; content?: string }, now?: number): Promise<PlaybookEntry> {
+  async edit(
+    tenantId: string,
+    id: string,
+    editor: string,
+    patch: { title?: string; content?: string },
+    now?: number
+  ): Promise<PlaybookEntry> {
     void now;
     const cur = await this.get(tenantId, id);
     if (!cur) throw new Error('entry_not_found');
@@ -225,18 +272,21 @@ export class PgPlaybooks {
     const title = (patch.title ?? cur.title).slice(0, 200);
     const content = (patch.content ?? cur.content).slice(0, 8000);
     if (!content.trim()) throw new Error('invalid_entry:empty');
-    const rows = await this.sql`UPDATE playbook_entries SET title = ${title}, content = ${content}, version = version + 1,
+    const rows = await this
+      .sql`UPDATE playbook_entries SET title = ${title}, content = ${content}, version = version + 1,
       status = 'draft', updated_at = now() WHERE id = ${id} AND tenant_id = ${tenantId} RETURNING *`;
     return toEntry(rows[0]);
   }
 
   async get(tenantId: string, id: string): Promise<PlaybookEntry | null> {
-    const rows = await this.sql`SELECT * FROM playbook_entries WHERE id = ${id} AND tenant_id = ${tenantId} LIMIT 1`;
+    const rows = await this
+      .sql`SELECT * FROM playbook_entries WHERE id = ${id} AND tenant_id = ${tenantId} LIMIT 1`;
     return rows[0] ? toEntry(rows[0]) : null;
   }
 
   async approvedForTenant(tenantId: string): Promise<PlaybookEntry[]> {
-    const rows = await this.sql`SELECT * FROM playbook_entries WHERE tenant_id = ${tenantId} AND status = 'approved'`;
+    const rows = await this
+      .sql`SELECT * FROM playbook_entries WHERE tenant_id = ${tenantId} AND status = 'approved'`;
     return rows.map(toEntry);
   }
 }
@@ -244,9 +294,17 @@ export class PgPlaybooks {
 export class PgApprovals {
   constructor(private sql: Sql) {}
 
-  async create(args: { tenantId: string; taskId: string; action: string; proposedArgs: Record<string, unknown>; ttlMs?: number; now?: number }): Promise<ApprovalRecord> {
+  async create(args: {
+    tenantId: string;
+    taskId: string;
+    action: string;
+    proposedArgs: Record<string, unknown>;
+    ttlMs?: number;
+    now?: number;
+  }): Promise<ApprovalRecord> {
     const expires = new Date(Date.now() + (args.ttlMs ?? 15 * 60 * 1000)).toISOString();
-    const rows = await this.sql`INSERT INTO approvals (tenant_id, task_id, action, proposed_args, status, expires_at)
+    const rows = await this
+      .sql`INSERT INTO approvals (tenant_id, task_id, action, proposed_args, status, expires_at)
       VALUES (${args.tenantId}, ${args.taskId}, ${args.action}, ${JSON.stringify(args.proposedArgs)}, 'pending', ${expires})
       RETURNING *`;
     return toApproval(rows[0]);
@@ -257,7 +315,13 @@ export class PgApprovals {
     return rows[0] ? toApproval(rows[0]) : null;
   }
 
-  async approve(tenantId: string, id: string, approver: string, role: string, now?: number): Promise<ApprovalRecord> {
+  async approve(
+    tenantId: string,
+    id: string,
+    approver: string,
+    role: string,
+    now?: number
+  ): Promise<ApprovalRecord> {
     const rec = await this.get(tenantId, id);
     if (!rec) throw new Error('approval_not_found');
     if (rec.status !== 'pending') throw new Error(`approval_not_pending:${rec.status}`);
@@ -266,23 +330,38 @@ export class PgApprovals {
       throw new Error('approval_expired');
     }
     if (!canApprove(role as Role, rec.action)) throw new Error('approval_forbidden_role');
-    const rows = await this.sql`UPDATE approvals SET status = 'approved', approved_by = ${approver}, approved_at = now()
+    const rows = await this
+      .sql`UPDATE approvals SET status = 'approved', approved_by = ${approver}, approved_at = now()
       WHERE id = ${id} RETURNING *`;
     return toApproval(rows[0]);
   }
 
-  async reject(tenantId: string, id: string, approver: string, role: string, now?: number): Promise<ApprovalRecord> {
+  async reject(
+    tenantId: string,
+    id: string,
+    approver: string,
+    role: string,
+    now?: number
+  ): Promise<ApprovalRecord> {
     void now;
     const rec = await this.get(tenantId, id);
     if (!rec) throw new Error('approval_not_found');
     if (rec.status !== 'pending') throw new Error(`approval_not_pending:${rec.status}`);
     if (!canApprove(role as Role, rec.action)) throw new Error('approval_forbidden_role');
-    const rows = await this.sql`UPDATE approvals SET status = 'rejected', approved_by = ${approver}, approved_at = now()
+    const rows = await this
+      .sql`UPDATE approvals SET status = 'rejected', approved_by = ${approver}, approved_at = now()
       WHERE id = ${id} RETURNING *`;
     return toApproval(rows[0]);
   }
 
-  async consumeForExecution(args: { tenantId: string; approvalId: string; taskId: string; action: string; actualArgs: Record<string, unknown>; now?: number }): Promise<ApprovalRecord> {
+  async consumeForExecution(args: {
+    tenantId: string;
+    approvalId: string;
+    taskId: string;
+    action: string;
+    actualArgs: Record<string, unknown>;
+    now?: number;
+  }): Promise<ApprovalRecord> {
     const now = args.now ?? Date.now();
     const rec = await this.get(args.tenantId, args.approvalId);
     if (!rec) throw new Error('approval_not_found');
@@ -301,21 +380,34 @@ export class PgApprovals {
   }
 
   async pendingForTenant(tenantId: string): Promise<ApprovalRecord[]> {
-    const rows = await this.sql`SELECT * FROM approvals WHERE tenant_id = ${tenantId} AND status = 'pending' ORDER BY created_at DESC LIMIT 100`;
+    const rows = await this
+      .sql`SELECT * FROM approvals WHERE tenant_id = ${tenantId} AND status = 'pending' ORDER BY created_at DESC LIMIT 100`;
     return rows.map(toApproval);
   }
 
   async pendingApproved(): Promise<ApprovalRecord[]> {
-    const rows = await this.sql`SELECT * FROM approvals WHERE status = 'approved' ORDER BY created_at ASC LIMIT 50`;
+    const rows = await this
+      .sql`SELECT * FROM approvals WHERE status = 'approved' ORDER BY created_at ASC LIMIT 50`;
     return rows.map(toApproval);
   }
 }
 
 export class PgAudit {
   constructor(private sql: Sql) {}
-  async record(e: { tenantId: string; actorType: 'agent' | 'manager' | 'system'; actorId: string; action: string; policyVersion: string; approvalId?: string; outcome: string; sourceUpdateId?: number; createdAt?: number }): Promise<AuditEntry> {
+  async record(e: {
+    tenantId: string;
+    actorType: 'agent' | 'manager' | 'system';
+    actorId: string;
+    action: string;
+    policyVersion: string;
+    approvalId?: string;
+    outcome: string;
+    sourceUpdateId?: number;
+    createdAt?: number;
+  }): Promise<AuditEntry> {
     const details = e.approvalId ? JSON.stringify({ approvalId: e.approvalId }) : '{}';
-    const rows = await this.sql`INSERT INTO action_log (tenant_id, actor_type, actor_id, action, policy_version, outcome, source_update_id, details)
+    const rows = await this
+      .sql`INSERT INTO action_log (tenant_id, actor_type, actor_id, action, policy_version, outcome, source_update_id, details)
       VALUES (${e.tenantId}, ${e.actorType}, ${e.actorId}, ${e.action}, ${e.policyVersion}, ${e.outcome}, ${e.sourceUpdateId ?? null}, ${details})
       RETURNING id, created_at`;
     return {
@@ -332,7 +424,8 @@ export class PgAudit {
     };
   }
   async forTenant(tenantId: string): Promise<AuditEntry[]> {
-    const rows = await this.sql`SELECT * FROM action_log WHERE tenant_id = ${tenantId} ORDER BY created_at DESC LIMIT 100`;
+    const rows = await this
+      .sql`SELECT * FROM action_log WHERE tenant_id = ${tenantId} ORDER BY created_at DESC LIMIT 100`;
     return rows.map((r) => {
       const details = (r.details ?? {}) as { approvalId?: string };
       return {
@@ -353,8 +446,20 @@ export class PgAudit {
 
 export class PgUsage {
   constructor(private sql: Sql) {}
-  async record(e: { tenantId: string; taskId: string; provider: string; model: string; callType: string; inputTokens: number; outputTokens: number; estimatedCostUsd: number; latencyMs?: number; createdAt?: number }): Promise<UsageRecord> {
-    const rows = await this.sql`INSERT INTO usage_ledger (tenant_id, task_id, provider, model, input_tokens, output_tokens, estimated_cost_usd)
+  async record(e: {
+    tenantId: string;
+    taskId: string;
+    provider: string;
+    model: string;
+    callType: string;
+    inputTokens: number;
+    outputTokens: number;
+    estimatedCostUsd: number;
+    latencyMs?: number;
+    createdAt?: number;
+  }): Promise<UsageRecord> {
+    const rows = await this
+      .sql`INSERT INTO usage_ledger (tenant_id, task_id, provider, model, input_tokens, output_tokens, estimated_cost_usd)
       VALUES (${e.tenantId}, ${e.taskId}, ${e.provider}, ${e.model}, ${e.inputTokens}, ${e.outputTokens}, ${e.estimatedCostUsd})
       RETURNING id, created_at`;
     return {
@@ -372,23 +477,28 @@ export class PgUsage {
     };
   }
   async forTenant(tenantId: string): Promise<UsageRecord[]> {
-    const rows = await this.sql`SELECT * FROM usage_ledger WHERE tenant_id = ${tenantId} ORDER BY created_at DESC LIMIT 100`;
-    return rows.map((r) => ({
-      id: String(r.id),
-      tenantId: String(r.tenant_id),
-      taskId: String(r.task_id),
-      provider: String(r.provider),
-      model: String(r.model),
-      callType: String(r.call_type),
-      inputTokens: num(r.input_tokens),
-      outputTokens: num(r.output_tokens),
-      estimatedCostUsd: Number(r.estimated_cost_usd),
-      latencyMs: 0,
-      createdAt: ms(r.created_at),
-    }) as UsageRecord);
+    const rows = await this
+      .sql`SELECT * FROM usage_ledger WHERE tenant_id = ${tenantId} ORDER BY created_at DESC LIMIT 100`;
+    return rows.map(
+      (r) =>
+        ({
+          id: String(r.id),
+          tenantId: String(r.tenant_id),
+          taskId: String(r.task_id),
+          provider: String(r.provider),
+          model: String(r.model),
+          callType: String(r.call_type),
+          inputTokens: num(r.input_tokens),
+          outputTokens: num(r.output_tokens),
+          estimatedCostUsd: Number(r.estimated_cost_usd),
+          latencyMs: 0,
+          createdAt: ms(r.created_at),
+        }) as UsageRecord
+    );
   }
   async totalCostFor(tenantId: string): Promise<number> {
-    const rows = await this.sql`SELECT COALESCE(SUM(estimated_cost_usd), 0)::text AS s FROM usage_ledger WHERE tenant_id = ${tenantId}`;
+    const rows = await this
+      .sql`SELECT COALESCE(SUM(estimated_cost_usd), 0)::text AS s FROM usage_ledger WHERE tenant_id = ${tenantId}`;
     return Number(rows[0].s);
   }
 }

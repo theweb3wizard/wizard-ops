@@ -29,7 +29,8 @@ const r = spawnSync('npx', ['vercel', ...args, '--token', token], {
   shell: true,
   maxBuffer: 4 * 1024 * 1024,
 });
-const scrub = (s) => (s || '').replace(new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), '[token]');
+const scrub = (s) =>
+  (s || '').replace(new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g'), '[token]');
 console.log(scrub(r.stdout || '').slice(-3000));
 console.log(scrub(r.stderr || '').slice(-1500));
 console.log('vc_exit=' + r.status);

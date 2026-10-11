@@ -107,6 +107,12 @@ Ask the owner for input when a choice changes permissions, data handling, custom
   send attempt→graceful 400 on fake chat (nobody spammed), usage/audit rows in Neon.
   Probe knowledge archived afterwards; pilot approved knowledge is empty (correct).
 - Live mode: `TELEGRAM_SEND_LIVE=1`, auto-reply OFF (only manager-approved replies send).
+- Cloud (10 Oct, evening): worker deployed at
+  https://wizard-ops-worker-production.wizardops.workers.dev (Neon-backed intake,
+  queue producer+consumer, 2-min cron watcher); Telegram webhook pointed at it; cloud
+  loop proven (webhook→task→consumer→audit/usage in Neon; probe chat unmapped after).
+  Console deployed at https://wizard-ops-console.vercel.app (pre-pointed at worker API).
+  Local runner retired. Git: two local commits, secret scan clean, push pending remote.
 
 ### 10 October 2026 pm — Full dashboard console delivered and accepted
 

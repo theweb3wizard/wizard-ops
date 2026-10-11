@@ -22,7 +22,10 @@ async function main() {
   }
   const sql = neon(env.DATABASE_URL);
   const dir = path.join(root, 'migrations');
-  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
+  const files = fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
   for (const f of files) {
     const text = fs.readFileSync(path.join(dir, f), 'utf8');
     const statements = text

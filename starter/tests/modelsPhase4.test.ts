@@ -47,7 +47,8 @@ describe('phase 4 bounded model pipeline', () => {
     const rows = s.usage.forTenant('t1');
     expect(rows.length).toBe(2);
     expect(rows[0].model).toBeTruthy();
-    expect(s.usage.totalCostFor('t1')).toBeGreaterThan(0);
+    // Mock legs are free: usage rows record tokens with $0 cost.
+    expect(s.usage.totalCostFor('t1')).toBe(0);
     expect(estimateCostUsd('gpt-6-luna', 1200, 250)).toBeCloseTo(0.00012 + 0.000125, 8);
   });
 
