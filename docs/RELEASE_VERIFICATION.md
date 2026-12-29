@@ -9,7 +9,8 @@ Local verification on December 29, 2026, using Node.js 24.24.0, npm 11.21.3 and 
 | TypeScript | Typecheck and backend build pass |
 | Dashboard bundle | Typecheck and Vite production build pass |
 | Formatting / lint | Prettier and ESLint pass after control-character validator fix |
-| Real local browser | Chromium 158 headless, desktop 1440×900, mobile 390×844: actual sign-in, registry navigation, exact preview, stale hold, invalid source, create draft, approve, archive, renewed hold. Isolated viewer empty state. No horizontal overflow in tested viewports; no page errors in main desktop flow. |
+| Real local browser | Chromium 158 headless, desktop 1440×900, mobile 390×844: actual sign-in, registry navigation, exact preview, stale hold, invalid source, create draft, approve, archive, renewed hold. Isolated viewer empty state. No horizontal overflow in tested viewports; no page errors in main desktop flow. Mobile navigation escape, focus return, menu close after selection; overview and static landing rendered and captured. |
+| Production dependency audit | Backend initially reported 3 findings (1 high, 2 moderate); compatible updates to Hono 4.13.28, @hono/node-server 2.2.0, Zod 4.6.7 resolved all. Dashboard production dependencies reported zero. Audit is point-in-time, not a guarantee. |
 | HTTP | Local demo health and tenant-scoped registry returned successful responses |
 | Secret scan | Targeted pattern scan of changed/staged source found no matching credential strings; not a complete historical secret audit. |
 

@@ -3,6 +3,7 @@ import type { ApiClient } from './api';
 import { useSession } from './session';
 import { Field, Planned, StatusBadge, deriveMode, useFetch } from './ui';
 import Home from './views/Home';
+import { Icon, BrandMark } from './icons';
 import Connect from './views/Connect';
 import Inbox from './views/Inbox';
 import Approvals from './views/Approvals';
@@ -24,18 +25,18 @@ type Route =
   | 'team'
   | 'help';
 
-const NAV: Array<{ id: Route; label: string; icon: string }> = [
-  { id: 'home', label: 'Home', icon: '⌂' },
-  { id: 'communities', label: 'Communities', icon: '▣' },
-  { id: 'inbox', label: 'Inbox and activity', icon: '✉' },
-  { id: 'approvals', label: 'Approvals', icon: '✓' },
-  { id: 'assurance', label: 'Official answer registry', icon: '◈' },
-  { id: 'knowledge', label: 'Knowledge and playbook', icon: '❚' },
-  { id: 'reports', label: 'Reports', icon: '▤' },
-  { id: 'settings', label: 'Settings', icon: '⚙' },
-  { id: 'usage', label: 'Usage and plan', icon: '◔' },
-  { id: 'team', label: 'Team', icon: '⛉' },
-  { id: 'help', label: 'Help', icon: '?' },
+const NAV: Array<{ id: Route; label: string; group?: string }> = [
+  { id: 'home', label: 'Home', group: 'Workspace' },
+  { id: 'assurance', label: 'Official answer registry' },
+  { id: 'approvals', label: 'Approvals' },
+  { id: 'inbox', label: 'Inbox and activity' },
+  { id: 'knowledge', label: 'Knowledge and playbook' },
+  { id: 'communities', label: 'Communities', group: 'Operations' },
+  { id: 'reports', label: 'Reports' },
+  { id: 'usage', label: 'Usage and plan' },
+  { id: 'settings', label: 'Settings', group: 'Administration' },
+  { id: 'team', label: 'Team' },
+  { id: 'help', label: 'Help' },
 ];
 
 function parseRoute(): Route {
@@ -61,12 +62,19 @@ export default function App() {
 
   return (
     <div className="shell">
-      <a className="skip-link" href="#main">
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('main')?.focus();
+        }}
+      >
         Skip to main content
       </a>
       <Sidebar route={route} setRoute={setRoute} client={client} />
       <div className="main-col">
-        <ModeStrip client={client} />
+        <ModeStrip client={client} route={route} />
         <main id="main" tabIndex={-1} className="content">
           {route === 'home' && <Home client={client} />}
           {route === 'communities' && <Connect client={client} />}
@@ -108,14 +116,10 @@ function Sidebar({
   return (
     <header className="sidebar">
       <div className="brand-row">
-        <span className="brand-mark" aria-hidden="true">
-          W
-        </span>
+        <BrandMark />
         <div>
           <p className="brand-name">Wizard Ops</p>
-          <p className="brand-sub mono">
-            {info?.tenantId} · {info?.role}
-          </p>
+          <p className="brand-sub">SUPPORT ASSURANCE</p>
         </div>
         <button
           type="button"
@@ -124,13 +128,22 @@ function Sidebar({
           aria-controls="primary-nav"
           onClick={() => setOpen((o) => !o)}
         >
-          {open ? 'Close menu' : 'Menu'}
+          <Icon name={open ? 'close' : 'menu'} /> {open ? 'Close menu' : 'Menu'}
         </button>
       </div>
-      <nav aria-label="Primary">
+      <nav
+        aria-label="Primary"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && open) {
+            setOpen(false);
+            document.querySelector<HTMLButtonElement>('.menu-toggle')?.focus();
+          }
+        }}
+      >
         <ul id="primary-nav" className={`nav-list${open ? ' open' : ''}`}>
           {NAV.map((n) => (
             <li key={n.id}>
+              {n.group && <p className="nav-group">{n.group}</p>}
               <a
                 href={`#/${n.id}`}
                 className="nav-link"
@@ -140,9 +153,7 @@ function Sidebar({
                   go(n.id);
                 }}
               >
-                <span className="nav-icon" aria-hidden="true">
-                  {n.icon}
-                </span>
+                <Icon name={n.id} />
                 {n.label}
                 {n.id === 'approvals' && (status.data?.pendingApprovals ?? 0) > 0 && (
                   <span className="nav-count" aria-label={`${status.data?.pendingApprovals} pending`}>
@@ -152,23 +163,24 @@ function Sidebar({
               </a>
             </li>
           ))}
-          <li>
+          <li className="nav-account">
+            <span className="account-avatar" aria-hidden="true">
+              {info?.userId.slice(0, 1).toUpperCase()}
+            </span>
+            <div className="account-text">
+              <strong>{info?.userId}</strong>
+              <span>
+                {info?.tenantId} · {info?.role}
+              </span>
+            </div>
             <button
               type="button"
-              className="nav-link"
-              style={{
-                width: '100%',
-                background: 'transparent',
-                border: 0,
-                cursor: 'pointer',
-                font: 'inherit',
-              }}
+              className="signout-button"
+              aria-label={`Sign out (${info?.userId})`}
+              title="Sign out"
               onClick={signOut}
             >
-              <span className="nav-icon" aria-hidden="true">
-                ⏻
-              </span>
-              Sign out ({info?.userId})
+              <Icon name="signout" />
             </button>
           </li>
         </ul>
@@ -177,7 +189,7 @@ function Sidebar({
   );
 }
 
-function ModeStrip({ client }: { client: ApiClient }) {
+function ModeStrip({ client, route }: { client: ApiClient; route: Route }) {
   const { info } = useSession();
   const status = useFetch(() => client.status(), 'modestrip');
   const st = status.data;
@@ -189,6 +201,9 @@ function ModeStrip({ client }: { client: ApiClient }) {
       role="status"
       aria-label="Workspace mode"
     >
+      <span className="current-route">
+        <Icon name={route} /> {NAV.find((n) => n.id === route)?.label}
+      </span>
       {status.loading && !st && <span>Checking workspace state…</span>}
       {st && mode && (
         <>
@@ -236,7 +251,9 @@ function SignIn() {
   return (
     <div className="signin-wrap">
       <div className="signin-card">
-        <h1>Wizard Ops · Support Assurance</h1>
+        <BrandMark />
+        <p className="signin-kicker">WIZARD OPS / SUPPORT ASSURANCE</p>
+        <h1>Enter your workspace</h1>
         <p className="muted">
           Approve your official answers. Review upcoming changes. See which questions would be held. Local
           demo uses a development token — held in session memory only, never stored.

@@ -276,7 +276,7 @@ export default function Assurance({ client }: { client: ApiClient }) {
       )}
       <Section title="Test an answer before delivery">
         <p className="muted small">Read-only preview. Nothing is sent to Telegram and no model runs.</p>
-        <form onSubmit={preview} className="assurance-form">
+        <form onSubmit={preview} className="assurance-form assurance-query">
           <Field label="Support question">
             <input
               maxLength={4000}
@@ -294,7 +294,7 @@ export default function Assurance({ client }: { client: ApiClient }) {
           </button>
         </form>
         {result && (
-          <div className="assurance-result" role="status">
+          <div className={`assurance-result${result.status === 'ready' ? '' : ' is-held'}`} role="status">
             {result.status === 'ready' ? (
               <>
                 <StatusBadge Tone="ok" label="Ready for human review" />
@@ -346,7 +346,15 @@ export default function Assurance({ client }: { client: ApiClient }) {
                 <div className="entry-head">
                   <h3>{entry.title}</h3>
                   <StatusBadge
-                    Tone={entry.status === 'approved' ? 'ok' : 'muted'}
+                    Tone={
+                      entry.status === 'approved'
+                        ? entry.officialFact?.expiresAt && entry.officialFact.expiresAt <= Date.now()
+                          ? 'warn'
+                          : entry.officialFact?.effectiveAt && entry.officialFact.effectiveAt > Date.now()
+                            ? 'info'
+                            : 'ok'
+                        : 'muted'
+                    }
                     label={
                       entry.status === 'approved' &&
                       entry.officialFact?.expiresAt &&

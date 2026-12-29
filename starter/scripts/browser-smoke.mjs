@@ -92,7 +92,41 @@ try {
     await mobile.getByRole('heading', { name: 'Official answer registry' }).waitFor();
     await mobile.getByText(/R1 current/).waitFor();
     assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await mobile.getByRole('button', { name: 'Menu', exact: true }).click();
+    await mobile.getByRole('link', { name: 'Home', exact: true }).focus();
+    await mobile.keyboard.press('Escape');
+    assert.equal(
+      await mobile.getByRole('button', { name: 'Menu', exact: true }).getAttribute('aria-expanded'),
+      'false'
+    );
+    await mobile.getByRole('button', { name: 'Menu', exact: true }).click();
+    await mobile.getByRole('link', { name: 'Home', exact: true }).click();
+    await mobile.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+    assert.equal(
+      await mobile.getByRole('button', { name: 'Menu', exact: true }).getAttribute('aria-expanded'),
+      'false'
+    );
+    assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await mobile.getByRole('button', { name: 'Menu', exact: true }).click();
+    await mobile.getByRole('link', { name: /Official answer registry/ }).click();
+    await mobile.getByText(/R1 current/).waitFor();
+
     await mobile.screenshot({ path: resolve(artifactDir, 'wizard-ops-mobile.png'), fullPage: true });
+    await p.screenshot({ path: resolve(artifactDir, 'wizard-ops-hold.png'), fullPage: false });
+    await p.goto(root + '/#/home');
+    await p.getByRole('heading', { name: 'Home', exact: true }).waitFor();
+    await p.getByRole('heading', { name: 'Needs your attention' }).waitFor();
+    await p.screenshot({ path: resolve(artifactDir, 'wizard-ops-overview.png'), fullPage: false });
+    const landing = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    await landing.goto(new URL('../../docs/site/index.html', import.meta.url).href);
+    await landing.getByRole('heading', { name: /Official answers/ }).waitFor();
+    await landing.screenshot({ path: resolve(artifactDir, 'wizard-ops-landing.png'), fullPage: false });
+    await landing.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await landing.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await landing.screenshot({
+      path: resolve(artifactDir, 'wizard-ops-landing-mobile.png'),
+      fullPage: false,
+    });
     const empty = await browser.newPage({ viewport: { width: 1024, height: 768 } });
     await signIn(empty, 'dev-other-viewer-joe');
     await empty.getByText('No official revisions yet', { exact: true }).waitFor();
