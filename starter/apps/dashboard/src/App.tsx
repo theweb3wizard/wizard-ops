@@ -3,10 +3,12 @@ import type { ApiClient } from './api';
 import { useSession } from './session';
 import { Field, Planned, StatusBadge, deriveMode, useFetch } from './ui';
 import Home from './views/Home';
+import { Icon, BrandMark } from './icons';
 import Connect from './views/Connect';
 import Inbox from './views/Inbox';
 import Approvals from './views/Approvals';
 import Knowledge from './views/Knowledge';
+import Assurance from './views/Assurance';
 import { Reports, Usage } from './views/Ops';
 import { Help, Settings, Team } from './views/Admin';
 
@@ -15,6 +17,7 @@ type Route =
   | 'communities'
   | 'inbox'
   | 'approvals'
+  | 'assurance'
   | 'knowledge'
   | 'reports'
   | 'settings'
@@ -22,17 +25,18 @@ type Route =
   | 'team'
   | 'help';
 
-const NAV: Array<{ id: Route; label: string; icon: string }> = [
-  { id: 'home', label: 'Home', icon: '⌂' },
-  { id: 'communities', label: 'Communities', icon: '▣' },
-  { id: 'inbox', label: 'Inbox and activity', icon: '✉' },
-  { id: 'approvals', label: 'Approvals', icon: '✓' },
-  { id: 'knowledge', label: 'Knowledge and playbook', icon: '❚' },
-  { id: 'reports', label: 'Reports', icon: '▤' },
-  { id: 'settings', label: 'Settings', icon: '⚙' },
-  { id: 'usage', label: 'Usage and plan', icon: '◔' },
-  { id: 'team', label: 'Team', icon: '⛉' },
-  { id: 'help', label: 'Help', icon: '?' },
+const NAV: Array<{ id: Route; label: string; group?: string }> = [
+  { id: 'home', label: 'Home', group: 'Workspace' },
+  { id: 'assurance', label: 'Official answer registry' },
+  { id: 'approvals', label: 'Approvals' },
+  { id: 'inbox', label: 'Inbox and activity' },
+  { id: 'knowledge', label: 'Knowledge and playbook' },
+  { id: 'communities', label: 'Communities', group: 'Operations' },
+  { id: 'reports', label: 'Reports' },
+  { id: 'usage', label: 'Usage and plan' },
+  { id: 'settings', label: 'Settings', group: 'Administration' },
+  { id: 'team', label: 'Team' },
+  { id: 'help', label: 'Help' },
 ];
 
 function parseRoute(): Route {
@@ -58,17 +62,25 @@ export default function App() {
 
   return (
     <div className="shell">
-      <a className="skip-link" href="#main">
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('main')?.focus();
+        }}
+      >
         Skip to main content
       </a>
       <Sidebar route={route} setRoute={setRoute} client={client} />
       <div className="main-col">
-        <ModeStrip client={client} />
+        <ModeStrip client={client} route={route} />
         <main id="main" tabIndex={-1} className="content">
           {route === 'home' && <Home client={client} />}
           {route === 'communities' && <Connect client={client} />}
           {route === 'inbox' && <Inbox client={client} />}
           {route === 'approvals' && <Approvals client={client} />}
+          {route === 'assurance' && <Assurance client={client} />}
           {route === 'knowledge' && <Knowledge client={client} />}
           {route === 'reports' && <Reports client={client} />}
           {route === 'settings' && <Settings client={client} />}
@@ -104,14 +116,10 @@ function Sidebar({
   return (
     <header className="sidebar">
       <div className="brand-row">
-        <span className="brand-mark" aria-hidden="true">
-          W
-        </span>
+        <BrandMark />
         <div>
           <p className="brand-name">Wizard Ops</p>
-          <p className="brand-sub mono">
-            {info?.tenantId} · {info?.role}
-          </p>
+          <p className="brand-sub">SUPPORT ASSURANCE</p>
         </div>
         <button
           type="button"
@@ -120,13 +128,22 @@ function Sidebar({
           aria-controls="primary-nav"
           onClick={() => setOpen((o) => !o)}
         >
-          {open ? 'Close menu' : 'Menu'}
+          <Icon name={open ? 'close' : 'menu'} /> {open ? 'Close menu' : 'Menu'}
         </button>
       </div>
-      <nav aria-label="Primary">
+      <nav
+        aria-label="Primary"
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && open) {
+            setOpen(false);
+            document.querySelector<HTMLButtonElement>('.menu-toggle')?.focus();
+          }
+        }}
+      >
         <ul id="primary-nav" className={`nav-list${open ? ' open' : ''}`}>
           {NAV.map((n) => (
             <li key={n.id}>
+              {n.group && <p className="nav-group">{n.group}</p>}
               <a
                 href={`#/${n.id}`}
                 className="nav-link"
@@ -136,9 +153,7 @@ function Sidebar({
                   go(n.id);
                 }}
               >
-                <span className="nav-icon" aria-hidden="true">
-                  {n.icon}
-                </span>
+                <Icon name={n.id} />
                 {n.label}
                 {n.id === 'approvals' && (status.data?.pendingApprovals ?? 0) > 0 && (
                   <span className="nav-count" aria-label={`${status.data?.pendingApprovals} pending`}>
@@ -148,23 +163,24 @@ function Sidebar({
               </a>
             </li>
           ))}
-          <li>
+          <li className="nav-account">
+            <span className="account-avatar" aria-hidden="true">
+              {info?.userId.slice(0, 1).toUpperCase()}
+            </span>
+            <div className="account-text">
+              <strong>{info?.userId}</strong>
+              <span>
+                {info?.tenantId} · {info?.role}
+              </span>
+            </div>
             <button
               type="button"
-              className="nav-link"
-              style={{
-                width: '100%',
-                background: 'transparent',
-                border: 0,
-                cursor: 'pointer',
-                font: 'inherit',
-              }}
+              className="signout-button"
+              aria-label={`Sign out (${info?.userId})`}
+              title="Sign out"
               onClick={signOut}
             >
-              <span className="nav-icon" aria-hidden="true">
-                ⏻
-              </span>
-              Sign out ({info?.userId})
+              <Icon name="signout" />
             </button>
           </li>
         </ul>
@@ -173,7 +189,7 @@ function Sidebar({
   );
 }
 
-function ModeStrip({ client }: { client: ApiClient }) {
+function ModeStrip({ client, route }: { client: ApiClient; route: Route }) {
   const { info } = useSession();
   const status = useFetch(() => client.status(), 'modestrip');
   const st = status.data;
@@ -185,6 +201,9 @@ function ModeStrip({ client }: { client: ApiClient }) {
       role="status"
       aria-label="Workspace mode"
     >
+      <span className="current-route">
+        <Icon name={route} /> {NAV.find((n) => n.id === route)?.label}
+      </span>
       {status.loading && !st && <span>Checking workspace state…</span>}
       {st && mode && (
         <>
@@ -202,7 +221,10 @@ function ModeStrip({ client }: { client: ApiClient }) {
 }
 
 function SignIn() {
-  const { apiBase, setApiBase, signIn } = useSession();
+  const { apiBase, setApiBase, signIn, signInManaged } = useSession();
+  const managedLogin = import.meta.env.VITE_MANAGED_LOGIN === 'true';
+  const [managedError, setManagedError] = useState('');
+  const [checking, setChecking] = useState(false);
   const [base, setBase] = useState(apiBase);
   const [token, setToken] = useState('');
   const [show, setShow] = useState(false);
@@ -229,60 +251,88 @@ function SignIn() {
   return (
     <div className="signin-wrap">
       <div className="signin-card">
-        <h1>Wizard Ops console</h1>
+        <BrandMark />
+        <p className="signin-kicker">WIZARD OPS / SUPPORT ASSURANCE</p>
+        <h1>Enter your workspace</h1>
         <p className="muted">
-          Teach it once. Correct it when needed. See it improve. Sign in with a development token — held in
-          session memory only, never stored.
+          Approve your official answers. Review upcoming changes. See which questions would be held. Local
+          demo uses a development token — held in session memory only, never stored.
         </p>
-        <form onSubmit={submit} noValidate>
-          <Field
-            label="API base URL"
-            hint="Same origin by default (uses the dev proxy). Set the worker URL when hosting separately."
-          >
-            <input
-              type="text"
-              value={base}
-              onChange={(e) => setBase(e.target.value)}
-              placeholder="(same origin)"
-              inputMode="url"
-              autoComplete="off"
-            />
-          </Field>
-          <Field
-            label="Development token"
-            hint="Shape: dev-<workspace>-<role>-<name>. Roles: owner, admin, operator, moderator, viewer."
-            error={tokenError}
-          >
-            <input
-              type={show ? 'text' : 'password'}
-              value={token}
-              onChange={(e) => {
-                setToken(e.target.value);
-                setTokenError(null);
+        {managedLogin ? (
+          <div>
+            <p>
+              Sign in through the deployment’s protected Cloudflare Access session. No development credentials
+              are accepted.
+            </p>
+            <button
+              className="btn btn-primary"
+              type="button"
+              disabled={checking}
+              onClick={async () => {
+                setChecking(true);
+                setManagedError('');
+                if (!(await signInManaged()))
+                  setManagedError(
+                    'Session unavailable. Confirm Access is configured for this deployment and your administrator has assigned your workspace.'
+                  );
+                setChecking(false);
               }}
-              placeholder="dev-acme-owner-sam"
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </Field>
-          <div className="check-row">
-            <input
-              type="checkbox"
-              id="show-token"
-              checked={show}
-              onChange={(e) => setShow(e.target.checked)}
-            />
-            <label htmlFor="show-token">Show token while typing</label>
-          </div>
-          <div className="btn-row">
-            <button type="submit" className="btn btn-primary">
-              Sign in
+            >
+              {checking ? 'Checking…' : 'Continue with Access'}
             </button>
+            {managedError && <p role="alert">{managedError}</p>}
           </div>
-        </form>
+        ) : (
+          <form onSubmit={submit} noValidate>
+            <Field
+              label="API base URL"
+              hint="Same origin by default (uses the dev proxy). Set the worker URL when hosting separately."
+            >
+              <input
+                type="text"
+                value={base}
+                onChange={(e) => setBase(e.target.value)}
+                placeholder="(same origin)"
+                inputMode="url"
+                autoComplete="off"
+              />
+            </Field>
+            <Field
+              label="Development token"
+              hint="Shape: dev-<workspace>-<role>-<name>. Roles: owner, admin, operator, moderator, viewer."
+              error={tokenError}
+            >
+              <input
+                type={show ? 'text' : 'password'}
+                value={token}
+                onChange={(e) => {
+                  setToken(e.target.value);
+                  setTokenError(null);
+                }}
+                placeholder="dev-acme-owner-sam"
+                autoComplete="off"
+                spellCheck={false}
+              />
+            </Field>
+            <div className="check-row">
+              <input
+                type="checkbox"
+                id="show-token"
+                checked={show}
+                onChange={(e) => setShow(e.target.checked)}
+              />
+              <label htmlFor="show-token">Show token while typing</label>
+            </div>
+            <div className="btn-row">
+              <button type="submit" className="btn btn-primary">
+                Sign in
+              </button>
+            </div>
+          </form>
+        )}
         <Planned
           label="Planned"
-          reason="Self-service registration, identity providers, workspace creation, and billing checkout have no backend here — accounts are provisioned out of band."
+          reason="Managed Access requires deployment-side configuration. Workspace creation and billing checkout are not self-service."
         />
         <details className="helpbox">
           <summary>Why is sign-in a token field?</summary>

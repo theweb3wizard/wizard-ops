@@ -15,6 +15,8 @@ export interface IntakeDeps {
   sink: EventSink;
   botId: string;
   now?: () => number;
+  consentRequired?: boolean;
+  acceptTenant?: (tenantId: string) => Promise<boolean>;
 }
 
 function safeJsonLength(raw: unknown): number {
@@ -74,6 +76,21 @@ export async function intakeUpdate(raw: unknown, deps: IntakeDeps): Promise<Inta
     return { accepted: true, duplicate: false, taskId: null, traceId };
   }
 
+  // Public chats are not an AI training dataset. A member chooses the dedicated
+  // command after reading the published privacy notice. No other raw message is persisted.
+  if (deps.consentRequired) {
+    const match = norm.text?.match(/^\/ask\s+I consent:\s+([\s\S]{1,3500})$/i);
+    if (
+      !match ||
+      !match[1].trim() ||
+      !norm.senderId ||
+      /\b(?:private key|seed phrase|recovery phrase|password|one.time code|otp)\b/i.test(match[1])
+    ) {
+      deps.sink.emit({ traceId, event: 'update_ignored', reason: 'no_consent_or_sensitive', at: t });
+      return { accepted: true, duplicate: false, taskId: null, traceId };
+    }
+    norm.text = match[1].trim();
+  }
   const conn = await deps.store.resolveTenant(deps.botId, norm.chatId);
   if (!conn) {
     deps.sink.emit({
@@ -86,7 +103,7 @@ export async function intakeUpdate(raw: unknown, deps: IntakeDeps): Promise<Inta
     });
     return { accepted: true, duplicate: false, taskId: null, traceId };
   }
-  if (conn.status !== 'active') {
+  if (conn.status !== 'active' || (deps.acceptTenant && !(await deps.acceptTenant(conn.tenantId)))) {
     deps.sink.emit({
       traceId,
       event: 'update_ignored',
@@ -101,7 +118,18 @@ export async function intakeUpdate(raw: unknown, deps: IntakeDeps): Promise<Inta
 
   let payloadHash: string;
   try {
-    payloadHash = hashPayload(JSON.stringify(raw));
+    payloadHash = deps.consentRequired
+      ? Array.from(
+          new Uint8Array(
+            await crypto.subtle.digest(
+              'SHA-256',
+              new TextEncoder().encode(JSON.stringify({ updateId: norm.updateId, chatId: norm.chatId }))
+            )
+          )
+        )
+          .map((n) => n.toString(16).padStart(2, '0'))
+          .join('')
+      : hashPayload(JSON.stringify(raw));
   } catch {
     payloadHash = 'unhashable';
   }

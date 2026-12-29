@@ -16,6 +16,8 @@ jobs:
           cache-dependency-path: starter/package-lock.json
       - run: npm ci
         working-directory: starter
+      - run: npm ci
+        working-directory: starter/apps/dashboard
       - run: npm run typecheck
         working-directory: starter
       - run: npm run lint
@@ -26,3 +28,5 @@ jobs:
         working-directory: starter
       - run: npm run build
         working-directory: starter
+      - run: npm run build
+        working-directory: starter/apps/dashboard

@@ -1,5 +1,6 @@
 import type { TaskState } from '../../domain/src/types.js';
 import type { StoredTask, StoredUpdate, ConnectionRecord } from './store.js';
+import type { OfficialFact } from '../../knowledge/src/assurance.js';
 import type { PlaybookEntry, EntryVersion } from '../../knowledge/src/playbook.js';
 import type { ApprovalRecord, ApprovalStatus } from '../../policy/src/approvals.js';
 import type { AuditEntry, AuditOutcome } from '../../observability/src/audit.js';
@@ -31,6 +32,7 @@ export interface TaskStorePort {
   claimTask(id: string, workerId: string, now: number, leaseMs?: number): Maybe<StoredTask | null>;
   scheduleRetry(id: string, now: number, errorCode: string): Maybe<StoredTask>;
   sweep(now: number): Maybe<{ requeued: number; deadLettered: number; leaseReleased: number }>;
+  listByStateScoped(tenantId: string, state: TaskState): Maybe<StoredTask[]>;
   listByState(state: TaskState): Maybe<StoredTask[]>;
 }
 
@@ -41,6 +43,7 @@ export interface PlaybookPort {
     content: string;
     category?: string;
     source?: string;
+    officialFact?: OfficialFact;
     createdBy?: string | null;
     now?: number;
   }): Maybe<PlaybookEntry>;
@@ -53,6 +56,8 @@ export interface PlaybookPort {
     now?: number
   ): Maybe<PlaybookEntry>;
   get(tenantId: string, id: string): Maybe<PlaybookEntry | null>;
+  archive(tenantId: string, id: string, actor: string, now?: number): Maybe<PlaybookEntry>;
+  allForTenant(tenantId: string): Maybe<PlaybookEntry[]>;
   approvedForTenant(tenantId: string): Maybe<PlaybookEntry[]>;
   versionsFor?(tenantId: string, id: string): Maybe<EntryVersion[]>;
 }
@@ -77,6 +82,7 @@ export interface ApprovalPort {
     actualArgs: Record<string, unknown>;
     now?: number;
   }): Maybe<ApprovalRecord>;
+  invalidateApproved(tenantId: string, id: string): Maybe<void>;
   pendingForTenant(tenantId: string): Maybe<ApprovalRecord[]>;
   /** Approved-but-unexecuted rows for the scheduled watcher (any tenant). */
   pendingApproved(): Maybe<ApprovalRecord[]>;

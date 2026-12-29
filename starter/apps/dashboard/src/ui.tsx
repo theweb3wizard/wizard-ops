@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { Icon } from './icons';
 import { ApiError, explainError } from './api';
 import type { StatusResp } from './types';
 
@@ -140,11 +141,9 @@ export function StatusBadge({
   Tone: 'ok' | 'warn' | 'bad' | 'muted' | 'info';
   label: string;
 }) {
-  const icon =
-    Tone === 'ok' ? '●' : Tone === 'warn' ? '▲' : Tone === 'bad' ? '■' : Tone === 'info' ? '◆' : '○';
   return (
     <span className={`badge badge-${Tone}`}>
-      <span aria-hidden="true">{icon}</span> {label}
+      <Icon name={Tone} /> {label}
     </span>
   );
 }

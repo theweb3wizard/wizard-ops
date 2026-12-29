@@ -253,6 +253,10 @@ export class InMemoryStore {
     return [...this.tasks.values()].filter((t) => t.state === 'failed');
   }
 
+  listByStateScoped(tenantId: string, state: TaskState): StoredTask[] {
+    return this.listByState(state).filter((t) => t.tenantId === tenantId);
+  }
+
   listByState(state: TaskState): StoredTask[] {
     return [...this.tasks.values()].filter((t) => t.state === state);
   }

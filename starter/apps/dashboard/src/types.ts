@@ -5,6 +5,7 @@ export type Role = 'owner' | 'admin' | 'operator' | 'moderator' | 'viewer';
 export interface StatusResp {
   ok: boolean;
   tenantId: string;
+  userId?: string;
   role: Role;
   paused: boolean;
   globalKilled: boolean;
@@ -140,4 +141,34 @@ export interface AuditEntry {
 export interface AuditResp {
   ok: boolean;
   entries: AuditEntry[];
+}
+
+export interface OfficialFact {
+  topic: string;
+  revision: number;
+  aliases: string[];
+  sourceUrl: string;
+  effectiveAt: number;
+  expiresAt: number;
+}
+export interface AnswerEvidence {
+  entryId: string;
+  topic: string;
+  revision: number;
+  version: number;
+  sourceUrl: string;
+  effectiveAt: number;
+  expiresAt: number;
+}
+export type AssuranceResult =
+  | { status: 'ready'; text: string; evidence: AnswerEvidence }
+  | { status: 'hold'; reason: string }
+  | { status: 'unmatched' };
+export interface AssuranceResponse {
+  ok: boolean;
+  entries: Array<KnowledgeEntry & { officialFact?: OfficialFact }>;
+  topics: Array<{ topic: string; status: 'ready' | 'hold'; evidence?: AnswerEvidence; reason?: string }>;
+  invalid: boolean;
+  current: number;
+  blocked: number;
 }

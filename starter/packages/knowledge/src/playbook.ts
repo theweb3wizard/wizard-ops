@@ -1,3 +1,5 @@
+import { assertOfficialAnswer, validateOfficialFact, type OfficialFact } from './assurance.js';
+
 export type EntryStatus = 'draft' | 'approved' | 'archived';
 
 export interface PlaybookEntry {
@@ -11,6 +13,7 @@ export interface PlaybookEntry {
   version: number;
   createdBy: string | null;
   updatedAt: number;
+  officialFact?: OfficialFact;
 }
 
 export interface EntryVersion {
@@ -43,19 +46,35 @@ export class PlaybookStore {
     content: string;
     category?: string;
     source?: string;
+    officialFact?: OfficialFact;
     createdBy?: string | null;
     now?: number;
   }): PlaybookEntry {
     const now = args.now ?? Date.now();
     if (!args.title.trim() || !args.content.trim()) throw new Error('invalid_entry:empty');
     if (args.content.length > 8000) throw new Error('invalid_entry:too_long');
+    const officialFact =
+      args.category === 'official' || args.officialFact ? validateOfficialFact(args.officialFact) : undefined;
+    if (officialFact) {
+      assertOfficialAnswer(args.content, officialFact);
+      if (
+        [...this.entries.values()].some(
+          (e) =>
+            e.tenantId === args.tenantId &&
+            e.officialFact?.topic === officialFact.topic &&
+            e.officialFact.revision === officialFact.revision
+        )
+      )
+        throw new Error('duplicate_official_revision');
+    }
     const entry: PlaybookEntry = {
       id: uuid('kb'),
       tenantId: args.tenantId,
       title: args.title.slice(0, 200),
       content: args.content.slice(0, 8000),
-      category: (args.category ?? 'general').slice(0, 64),
-      source: (args.source ?? 'manager').slice(0, 200),
+      category: officialFact ? 'official' : (args.category ?? 'general').slice(0, 64),
+      ...(officialFact ? { officialFact } : {}),
+      source: officialFact ? officialFact.sourceUrl : (args.source ?? 'manager').slice(0, 200),
       status: 'draft',
       version: 1,
       createdBy: args.createdBy ?? null,
@@ -85,6 +104,10 @@ export class PlaybookStore {
   approve(tenantId: string, id: string, approver: string, now = Date.now()): PlaybookEntry {
     const e = this.scoped(tenantId, id);
     if (e.status === 'archived') throw new Error('entry_archived');
+    if (e.officialFact) {
+      assertOfficialAnswer(e.content, e.officialFact);
+      if (now >= e.officialFact.expiresAt) throw new Error('official_fact_expired');
+    }
     e.status = 'approved';
     e.updatedAt = now;
     this.history.get(id)?.push({
@@ -109,6 +132,7 @@ export class PlaybookStore {
   ): PlaybookEntry {
     const e = this.scoped(tenantId, id);
     if (e.status === 'archived') throw new Error('entry_archived');
+    if (e.officialFact) throw new Error('official_fact_immutable');
     if (patch.title !== undefined) e.title = patch.title.slice(0, 200);
     if (patch.content !== undefined) {
       if (!patch.content.trim()) throw new Error('invalid_entry:empty');
@@ -148,6 +172,7 @@ export class PlaybookStore {
   /** Rollback restores a prior version's content as a NEW version (draft, needs approval). */
   rollback(tenantId: string, id: string, actor: string, toVersion: number, now = Date.now()): PlaybookEntry {
     const e = this.scoped(tenantId, id);
+    if (e.officialFact) throw new Error('official_fact_immutable');
     const hist = this.history.get(id) ?? [];
     const target = [...hist].reverse().find((v) => v.version === toVersion);
     if (!target) throw new Error('version_not_found');
@@ -172,6 +197,10 @@ export class PlaybookStore {
     const e = this.entries.get(id);
     if (!e || e.tenantId !== tenantId) return null;
     return e;
+  }
+
+  allForTenant(tenantId: string): PlaybookEntry[] {
+    return [...this.entries.values()].filter((e) => e.tenantId === tenantId);
   }
 
   approvedForTenant(tenantId: string): PlaybookEntry[] {

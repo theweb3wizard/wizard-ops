@@ -1,8 +1,8 @@
 {
   "name": "wizard-ops-starter",
   "private": true,
-  "version": "0.1.0",
-  "description": "Starter scaffold for Wizard Ops; not production-ready",
+  "version": "0.2.0",
+  "description": "Web3 support assurance: human-approved, time-bound official answers (supervised beta)",
   "type": "module",
   "engines": {
     "node": ">=22.12.0"
@@ -17,7 +17,9 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "build": "tsc -p tsconfig.build.json",
-    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\""
+    "clean": "node -e \"require('fs').rmSync('dist',{recursive:true,force:true})\"",
+    "demo": "npm run build && npm --prefix apps/dashboard run build && node scripts/demo.mjs",
+    "test:browser": "npm run build && npm --prefix apps/dashboard run build && node scripts/browser-smoke.mjs"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.4",
@@ -29,6 +31,7 @@
     "@cloudflare/workers-types": "^5.20261010.1",
     "@eslint/js": "^9.0.0",
     "eslint": "^9.0.0",
+    "playwright-core": "1.66.1",
     "prettier": "^3.0.0",
     "typescript": "^5.0.0",
     "typescript-eslint": "^8.0.0",
@@ -38,5 +41,6 @@
   "allowScripts": {
     "esbuild@0.28.2": true,
     "workerd@1.20261006.1": true
-  }
+  },
+  "license": "MIT"
 }

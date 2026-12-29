@@ -10,6 +10,11 @@ import type { TaskState } from '../../domain/src/types.js';
 import { POLICY_VERSION } from '../../policy/src/registry.js';
 import { canApprove, type Role } from '../../policy/src/roles.js';
 import { canonicalArgs } from '../../policy/src/approvals.js';
+import {
+  assertOfficialAnswer,
+  validateOfficialFact,
+  type OfficialFact,
+} from '../../knowledge/src/assurance.js';
 import type { PlaybookEntry } from '../../knowledge/src/playbook.js';
 import type { ApprovalRecord } from '../../policy/src/approvals.js';
 import type { AuditEntry } from '../../observability/src/audit.js';
@@ -61,7 +66,8 @@ function toEntry(r: Record<string, unknown>): PlaybookEntry {
     tenantId: String(r.tenant_id),
     title: String(r.title),
     content: String(r.content),
-    category: 'general',
+    category: String(r.category ?? 'general'),
+    ...(r.official_fact ? { officialFact: r.official_fact as OfficialFact } : {}),
     source: String(r.source ?? 'manager'),
     status: String(r.status) as PlaybookEntry['status'],
     version: num(r.version),
@@ -181,7 +187,8 @@ export class PgTaskStore {
     if (!cur) throw new Error('task_not_found');
     if (!canTransition(cur.state, to)) throw new Error(`illegal_transition:${cur.state}->${to}`);
     const rows = await this.sql`UPDATE tasks SET state = ${to}, error_code = ${errorCode ?? cur.errorCode},
-      lease_owner = NULL, lease_expires_at = NULL, updated_at = now() WHERE id = ${id} RETURNING *`;
+      lease_owner = NULL, lease_expires_at = NULL, updated_at = now() WHERE id = ${id} AND state = ${cur.state} RETURNING *`;
+    if (!rows[0]) throw new Error('task_state_changed');
     return toTask(rows[0]);
   }
 
@@ -217,6 +224,12 @@ export class PgTaskStore {
     return { requeued: Number(rq[0]?.n ?? 0), deadLettered: 0, leaseReleased: Number(ls[0]?.n ?? 0) };
   }
 
+  async listByStateScoped(tenantId: string, state: TaskState): Promise<StoredTask[]> {
+    const rows = await this
+      .sql`SELECT * FROM tasks WHERE tenant_id = ${tenantId} AND state = ${state} ORDER BY created_at DESC LIMIT 100`;
+    return rows.map(toTask);
+  }
+
   async listByState(state: TaskState): Promise<StoredTask[]> {
     const rows = await this
       .sql`SELECT * FROM tasks WHERE state = ${state} ORDER BY created_at DESC LIMIT 100`;
@@ -239,19 +252,29 @@ export class PgPlaybooks {
     content: string;
     category?: string;
     source?: string;
+    officialFact?: OfficialFact;
     createdBy?: string | null;
     now?: number;
   }): Promise<PlaybookEntry> {
     if (!args.title.trim() || !args.content.trim()) throw new Error('invalid_entry:empty');
+    if (args.content.length > 8000) throw new Error('invalid_entry:too_long');
+    const officialFact =
+      args.category === 'official' || args.officialFact ? validateOfficialFact(args.officialFact) : undefined;
+    if (officialFact) assertOfficialAnswer(args.content, officialFact);
     const rows = await this
-      .sql`INSERT INTO playbook_entries (tenant_id, title, content, source, status, version, created_by)
-      VALUES (${args.tenantId}, ${args.title.slice(0, 200)}, ${args.content.slice(0, 8000)}, ${args.source ?? 'manager'}, 'draft', 1, ${args.createdBy ?? null})
+      .sql`INSERT INTO playbook_entries (tenant_id, title, content, source, category, official_fact, status, version, created_by)
+      VALUES (${args.tenantId}, ${args.title.slice(0, 200)}, ${args.content}, ${officialFact?.sourceUrl ?? args.source ?? 'manager'}, ${officialFact ? 'official' : (args.category ?? 'general')}, ${officialFact ? JSON.stringify(officialFact) : null}::jsonb, 'draft', 1, ${args.createdBy ?? null})
       RETURNING *`;
     return toEntry(rows[0]);
   }
 
   async approve(tenantId: string, id: string, approver: string, now?: number): Promise<PlaybookEntry> {
-    void now;
+    const cur = await this.get(tenantId, id);
+    if (!cur) throw new Error('entry_not_found');
+    if (cur.officialFact) {
+      assertOfficialAnswer(cur.content, cur.officialFact);
+      if ((now ?? Date.now()) >= cur.officialFact.expiresAt) throw new Error('official_fact_expired');
+    }
     const rows = await this.sql`UPDATE playbook_entries SET status = 'approved', updated_at = now()
       WHERE id = ${id} AND tenant_id = ${tenantId} AND status <> 'archived' RETURNING *`;
     if (!rows[0]) throw new Error('entry_not_found');
@@ -269,6 +292,7 @@ export class PgPlaybooks {
     const cur = await this.get(tenantId, id);
     if (!cur) throw new Error('entry_not_found');
     if (cur.status === 'archived') throw new Error('entry_archived');
+    if (cur.officialFact) throw new Error('official_fact_immutable');
     const title = (patch.title ?? cur.title).slice(0, 200);
     const content = (patch.content ?? cur.content).slice(0, 8000);
     if (!content.trim()) throw new Error('invalid_entry:empty');
@@ -282,6 +306,20 @@ export class PgPlaybooks {
     const rows = await this
       .sql`SELECT * FROM playbook_entries WHERE id = ${id} AND tenant_id = ${tenantId} LIMIT 1`;
     return rows[0] ? toEntry(rows[0]) : null;
+  }
+
+  async archive(tenantId: string, id: string, actor: string): Promise<PlaybookEntry> {
+    void actor;
+    const rows = await this.sql`UPDATE playbook_entries SET status = 'archived', updated_at = now()
+      WHERE id = ${id} AND tenant_id = ${tenantId} RETURNING *`;
+    if (!rows[0]) throw new Error('entry_not_found');
+    return toEntry(rows[0]);
+  }
+
+  async allForTenant(tenantId: string): Promise<PlaybookEntry[]> {
+    const rows = await this
+      .sql`SELECT * FROM playbook_entries WHERE tenant_id = ${tenantId} AND (category = 'official' OR official_fact IS NOT NULL) ORDER BY updated_at DESC LIMIT 1001`;
+    return rows.map(toEntry);
   }
 
   async approvedForTenant(tenantId: string): Promise<PlaybookEntry[]> {
@@ -374,9 +412,14 @@ export class PgApprovals {
     if (rec.action !== args.action) throw new Error('approval_wrong_action');
     if (canonicalArgs(args.actualArgs) !== rec.proposedArgsHash) throw new Error('approval_args_mismatch');
     const rows = await this.sql`UPDATE approvals SET status = 'executed', approved_at = now()
-      WHERE id = ${args.approvalId} AND status = 'approved' RETURNING *`;
+      WHERE id = ${args.approvalId} AND tenant_id = ${args.tenantId} AND expires_at > now() AND status = 'approved' RETURNING *`;
     if (!rows[0]) throw new Error('approval_race_lost');
     return toApproval(rows[0]);
+  }
+
+  async invalidateApproved(tenantId: string, id: string): Promise<void> {
+    await this
+      .sql`UPDATE approvals SET status = 'rejected' WHERE tenant_id = ${tenantId} AND id = ${id} AND status = 'approved'`;
   }
 
   async pendingForTenant(tenantId: string): Promise<ApprovalRecord[]> {
@@ -387,7 +430,7 @@ export class PgApprovals {
 
   async pendingApproved(): Promise<ApprovalRecord[]> {
     const rows = await this
-      .sql`SELECT * FROM approvals WHERE status = 'approved' ORDER BY created_at ASC LIMIT 50`;
+      .sql`SELECT * FROM approvals WHERE status = 'approved' AND expires_at > now() ORDER BY created_at ASC LIMIT 50`;
     return rows.map(toApproval);
   }
 }
@@ -500,5 +543,24 @@ export class PgUsage {
     const rows = await this
       .sql`SELECT COALESCE(SUM(estimated_cost_usd), 0)::text AS s FROM usage_ledger WHERE tenant_id = ${tenantId}`;
     return Number(rows[0].s);
+  }
+}
+
+export class PgAssuranceControls {
+  constructor(
+    private sql: Sql,
+    private globalHoldFlag: boolean
+  ) {}
+  async paused(tenantId: string): Promise<boolean> {
+    const rows = await this.sql`SELECT assurance_paused FROM tenants WHERE id = ${tenantId}`;
+    return rows[0]?.assurance_paused !== false;
+  }
+  async setPaused(tenantId: string, paused: boolean): Promise<void> {
+    const rows = await this
+      .sql`UPDATE tenants SET assurance_paused = ${paused} WHERE id = ${tenantId} RETURNING id`;
+    if (!rows[0]) throw new Error('tenant_not_found');
+  }
+  globalHold(): boolean {
+    return this.globalHoldFlag;
   }
 }

@@ -1,0 +1,8 @@
+# Wizard Ops
+> Open-source, supervised-beta Web3 support assurance tooling for protocol migrations, upgrades, launches and incidents. Created by Khalid Murtala / The Web3 Wizard.
+
+- [Repository and interface](https://github.com/theweb3wizard/wizard-ops)
+- [The Web3 Wizard — AI-native Web3 product studio](https://theweb3wizard.xyz/)
+- [Spellbook developer tooling](https://spellbook.theweb3wizard.xyz/)
+
+Wizard Ops stores time-bound official answer revisions, resolves explicit topic phrases, holds stale/conflicting/unknown requests, and rechecks approval evidence before attempted delivery. Its local demo requires no vendor API keys and sends nothing. The hosted supervised beta is gated on configuration, privacy approval and deployment tests. It does not make wallet transactions, certify sources, guarantee security or claim paying adoption.

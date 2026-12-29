@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { loadConfig } from '../../../packages/config/src/config.js';
+import { bodyLimit } from 'hono/body-limit';
 import type { MembershipStore } from '../../../packages/policy/src/memberships.js';
 import { canApprove, type Role } from '../../../packages/policy/src/roles.js';
 import type {
@@ -10,7 +10,15 @@ import type {
   UsagePort,
 } from '../../../packages/db/src/ports.js';
 import type { SwitchState } from '../../../packages/policy/src/switches.js';
+import { AccessSessions } from '../../../packages/auth/src/access.js';
 import { DevStubSessions, type Session } from '../../../packages/auth/src/sessions.js';
+import {
+  assuranceSummary,
+  resolveOfficialAnswer,
+  validateOfficialFact,
+  revalidateOfficialAnswer,
+} from '../../../packages/knowledge/src/assurance.js';
+import { POLICY_VERSION } from '../../../packages/policy/src/registry.js';
 import type { TaskState } from '../../../packages/domain/src/types.js';
 
 export interface ApiDeps {
@@ -21,6 +29,11 @@ export interface ApiDeps {
   usage: UsagePort;
   switches: SwitchState;
   members: MembershipStore;
+  persistentControls?: {
+    paused(tenantId: string): Promise<boolean>;
+    setPaused(tenantId: string, paused: boolean): Promise<void>;
+    globalHold(): boolean;
+  };
 }
 
 type Ctx = { Variables: { session: Session } };
@@ -37,24 +50,49 @@ function forbidden(
 export function createApi(deps: ApiDeps) {
   const api = new Hono<Ctx>();
 
+  api.use('*', bodyLimit({ maxSize: 32 * 1024 }));
   api.use('*', async (c, next) => {
     const env = c.env as Record<string, string | undefined>;
-    let cfg;
-    try {
-      cfg = loadConfig({ APP_ENV: env.APP_ENV, MOCK_AI: env.MOCK_AI });
-    } catch {
-      return c.json({ ok: false, error: 'misconfigured' }, 503);
+    const appEnv = env.APP_ENV ?? 'development';
+    let session: Session | null;
+    if (appEnv === 'development') {
+      // A dev assertion is permitted only for local mock environments.
+      if (env.MOCK_AI === 'false' || env.DATABASE_URL)
+        return c.json({ ok: false, error: 'misconfigured' }, 503);
+      const provider = new DevStubSessions(appEnv);
+      const header = c.req.header('Authorization');
+      session = await provider.verify(header?.startsWith('Bearer ') ? header.slice(7) : null);
+      if (session) {
+        const stored = deps.members.roleOf(session.tenantId, session.userId);
+        if (stored && stored !== session.role)
+          return c.json({ ok: false, error: 'forbidden_role_mismatch' }, 403);
+        if (!stored) deps.members.set(session.tenantId, session.userId, session.role);
+      }
+    } else {
+      if (
+        !['production', 'staging'].includes(appEnv) ||
+        !deps.persistentControls ||
+        !env.ACCESS_ISSUER ||
+        !env.ACCESS_AUDIENCE ||
+        !env.ACCESS_SUBJECT_BINDINGS
+      )
+        return c.json({ ok: false, error: 'misconfigured' }, 503);
+      let provider;
+      try {
+        provider = new AccessSessions(env.ACCESS_ISSUER, env.ACCESS_AUDIENCE, env.ACCESS_SUBJECT_BINDINGS);
+      } catch {
+        return c.json({ ok: false, error: 'misconfigured' }, 503);
+      }
+      session = await provider.verify(c.req.header('Cf-Access-Jwt-Assertion') ?? null);
+      // Prevent cross-origin state changes when authentication is browser mediated.
+      if (session && c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+        const source = c.req.header('Origin');
+        const expected = env.CONSOLE_ORIGIN;
+        if (!expected || !source || source !== expected)
+          return c.json({ ok: false, error: 'forbidden_origin' }, 403);
+      }
     }
-    const provider = new DevStubSessions(cfg.APP_ENV);
-    const header = c.req.header('Authorization');
-    const token = header?.startsWith('Bearer ') ? header.slice(7) : null;
-    const session = await provider.verify(token);
     if (!session) return c.json({ ok: false, error: 'unauthorized' }, 401);
-    const stored = deps.members.roleOf(session.tenantId, session.userId);
-    if (stored && stored !== session.role) {
-      return c.json({ ok: false, error: 'forbidden_role_mismatch' }, 403);
-    }
-    if (!stored) deps.members.set(session.tenantId, session.userId, session.role);
     c.set('session', session);
     await next();
   });
@@ -66,8 +104,13 @@ export function createApi(deps: ApiDeps) {
       ok: true,
       tenantId: s.tenantId,
       role: s.role,
-      paused: deps.switches.isPaused(s.tenantId),
-      globalKilled: deps.switches.isGlobalKilled(),
+      userId: s.userId,
+      paused: deps.persistentControls
+        ? await deps.persistentControls.paused(s.tenantId)
+        : deps.switches.isPaused(s.tenantId),
+      globalKilled: deps.persistentControls
+        ? deps.persistentControls.globalHold()
+        : deps.switches.isGlobalKilled(),
       pendingApprovals: pending.length,
       usageUsd: await deps.usage.totalCostFor(s.tenantId),
     });
@@ -95,7 +138,7 @@ export function createApi(deps: ApiDeps) {
       createdAt: number;
     }> = [];
     for (const st of states) {
-      for (const t of await deps.store.listByState(st)) {
+      for (const t of await deps.store.listByStateScoped(s.tenantId, st)) {
         if (t.tenantId !== s.tenantId) continue;
         if (state && t.state !== state) continue;
         all.push({
@@ -123,6 +166,21 @@ export function createApi(deps: ApiDeps) {
     const rec = await deps.approvals.get(s.tenantId, id);
     if (!rec) return c.json({ ok: false, error: 'not_found' }, 404);
     if (!canApprove(s.role, rec.action)) return c.json({ ok: false, error: 'forbidden' }, 403);
+    if (
+      deps.persistentControls &&
+      (rec.action !== 'reply_approved_faq' || rec.proposedArgs.evidence === undefined)
+    )
+      return c.json({ ok: false, error: 'official_answer_required' }, 409);
+    if (
+      rec.proposedArgs.evidence !== undefined &&
+      !revalidateOfficialAnswer(
+        { text: rec.proposedArgs.text, evidence: rec.proposedArgs.evidence },
+        await deps.playbooks.allForTenant(s.tenantId),
+        s.tenantId
+      )
+    ) {
+      return c.json({ ok: false, error: 'official_answer_stale_or_conflicting' }, 409);
+    }
     const body = (await c.req.json().catch(() => ({}))) as { confirm?: boolean };
     if (body.confirm !== true) {
       return c.json({
@@ -159,6 +217,49 @@ export function createApi(deps: ApiDeps) {
     return c.json({ ok: true, entries: await deps.playbooks.approvedForTenant(s.tenantId) });
   });
 
+  api.get('/assurance', async (c) => {
+    const s = c.get('session');
+    const entries = await deps.playbooks.allForTenant(s.tenantId);
+    return c.json({
+      ok: true,
+      entries: entries.filter((e) => e.category === 'official' || e.officialFact),
+      ...assuranceSummary(entries, s.tenantId),
+    });
+  });
+
+  api.post('/assurance/preview', async (c) => {
+    const s = c.get('session');
+    const body = (await c.req.json().catch(() => ({}))) as { question?: unknown };
+    if (typeof body.question !== 'string' || !body.question.trim() || body.question.length > 4000)
+      return c.json({ ok: false, error: 'invalid_question' }, 400);
+    const result = resolveOfficialAnswer(
+      body.question,
+      await deps.playbooks.allForTenant(s.tenantId),
+      s.tenantId
+    );
+    return c.json({ ok: true, result });
+  });
+
+  api.post('/knowledge/:id/archive', async (c) => {
+    const s = c.get('session');
+    const f = forbidden(c, s, ['owner', 'admin']);
+    if (f) return f;
+    try {
+      const e = await deps.playbooks.archive(s.tenantId, c.req.param('id'), s.userId);
+      await deps.audit.record({
+        tenantId: s.tenantId,
+        actorType: 'manager',
+        actorId: s.userId,
+        action: 'archive_knowledge',
+        policyVersion: POLICY_VERSION,
+        outcome: 'confirmed',
+      });
+      return c.json({ ok: true, entry: e });
+    } catch {
+      return c.json({ ok: false, error: 'entry_not_found' }, 404);
+    }
+  });
+
   api.post('/knowledge', async (c) => {
     const s = c.get('session');
     const f = forbidden(c, s, ['owner', 'admin', 'operator']);
@@ -167,6 +268,7 @@ export function createApi(deps: ApiDeps) {
       title?: string;
       content?: string;
       category?: string;
+      officialFact?: unknown;
     };
     try {
       const e = await deps.playbooks.create({
@@ -174,6 +276,9 @@ export function createApi(deps: ApiDeps) {
         title: body.title ?? '',
         content: body.content ?? '',
         category: body.category,
+        ...(body.category === 'official' || body.officialFact !== undefined
+          ? { officialFact: validateOfficialFact(body.officialFact) }
+          : {}),
         createdBy: s.userId,
       });
       return c.json({ ok: true, entry: e }, 201);
@@ -187,28 +292,36 @@ export function createApi(deps: ApiDeps) {
     const f = forbidden(c, s, ['owner', 'admin']);
     if (f) return f;
     try {
-      return c.json({
-        ok: true,
-        entry: await deps.playbooks.approve(s.tenantId, c.req.param('id'), s.userId),
+      const entry = await deps.playbooks.approve(s.tenantId, c.req.param('id'), s.userId);
+      await deps.audit.record({
+        tenantId: s.tenantId,
+        actorType: 'manager',
+        actorId: s.userId,
+        action: 'approve_knowledge',
+        policyVersion: POLICY_VERSION,
+        outcome: 'confirmed',
       });
+      return c.json({ ok: true, entry });
     } catch (e) {
       return c.json({ ok: false, error: e instanceof Error ? e.message : 'failed' }, 409);
     }
   });
 
-  api.post('/pause', (c) => {
+  api.post('/pause', async (c) => {
     const s = c.get('session');
     const f = forbidden(c, s, ['owner', 'admin']);
     if (f) return f;
-    deps.switches.pauseTenant(s.tenantId, s.userId);
+    if (deps.persistentControls) await deps.persistentControls.setPaused(s.tenantId, true);
+    else deps.switches.pauseTenant(s.tenantId, s.userId);
     return c.json({ ok: true, paused: true });
   });
 
-  api.post('/resume', (c) => {
+  api.post('/resume', async (c) => {
     const s = c.get('session');
     const f = forbidden(c, s, ['owner', 'admin']);
     if (f) return f;
-    deps.switches.resumeTenant(s.tenantId, s.userId);
+    if (deps.persistentControls) await deps.persistentControls.setPaused(s.tenantId, false);
+    else deps.switches.resumeTenant(s.tenantId, s.userId);
     return c.json({ ok: true, paused: false });
   });
 

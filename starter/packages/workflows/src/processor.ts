@@ -6,6 +6,7 @@ import type { SwitchState } from '../../policy/src/switches.js';
 import type { MetricsBoard } from '../../observability/src/metrics.js';
 import { runModelPipeline } from '../../models/src/pipeline.js';
 import type { ClassificationProvider, DraftProvider } from '../../models/src/providers.js';
+import { resolveOfficialAnswer, revalidateOfficialAnswer } from '../../knowledge/src/assurance.js';
 import { retrieve } from '../../knowledge/src/retrieval.js';
 import type { SafeSender } from '../../telegram/src/sender.js';
 import type { BudgetLedger } from '../../policy/src/budget.js';
@@ -37,6 +38,8 @@ export interface ProcessorSettings {
   responseStyle: string;
   processorRole: Role;
   processorId: string;
+  /** Official-only supervised mode prohibits generic model fallback. */
+  assuranceOnly?: boolean;
 }
 
 export interface ProcessorCtx {
@@ -119,7 +122,40 @@ export async function processTask(
     return { done: true, state: 'ignored', detail: 'missing_context' };
   }
 
-  const retrieval = retrieve(msg.text, await ctx.playbooks.approvedForTenant(tenantId), tenantId);
+  const official = resolveOfficialAnswer(msg.text, await ctx.playbooks.allForTenant(tenantId), tenantId, now);
+  if (official.status === 'hold' || (official.status === 'unmatched' && ctx.settings.assuranceOnly)) {
+    return block(
+      official.status === 'hold' ? official.reason : 'unmatched_official_topic',
+      'assurance:' + (official.status === 'hold' ? official.reason : 'unmatched')
+    );
+  }
+  if (official.status === 'ready') {
+    // Even if legacy automatic replies are enabled, official answers always require human review.
+    const args = { chatId: msg.chatId, text: official.text, evidence: official.evidence };
+    if (!revalidateOfficialAnswer(args, await ctx.playbooks.allForTenant(tenantId), tenantId, now))
+      return block('official_answer_changed', 'assurance:changed');
+    await ctx.approvals.create({ tenantId, taskId, action: 'reply_approved_faq', proposedArgs: args, now });
+    await ctx.store.transitionTask(taskId, 'needs_approval', now);
+    await ctx.audit.record({
+      tenantId,
+      actorType: 'agent',
+      actorId: 'processor',
+      action: 'official_answer_proposed',
+      policyVersion: POLICY_VERSION,
+      outcome: 'proposed',
+      sourceUpdateId: msg.updateId,
+      createdAt: now,
+    });
+    ctx.metrics.recordOutcome({ state: 'needs_approval', draft: true, costUsd: 0, latencyMs: 0 });
+    return { done: true, state: 'needs_approval', detail: 'official_answer_proposed' };
+  }
+  const retrieval = retrieve(
+    msg.text,
+    (await ctx.playbooks.approvedForTenant(tenantId)).filter(
+      (e) => !e.officialFact && e.category !== 'official'
+    ),
+    tenantId
+  );
   const knowledge = retrieval.results.map((r) => ({
     title: r.entry.title,
     content: r.entry.content,

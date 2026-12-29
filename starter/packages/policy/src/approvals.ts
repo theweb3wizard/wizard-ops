@@ -28,13 +28,17 @@ function uuid(): string {
 
 /** Canonical JSON for exact-args comparison (sorted keys, no secrets logged). */
 export function canonicalArgs(args: Record<string, unknown>): string {
-  const sorted = Object.keys(args)
-    .sort()
-    .reduce<Record<string, unknown>>((acc, k) => {
-      acc[k] = args[k];
-      return acc;
-    }, {});
-  return JSON.stringify(sorted);
+  const sortDeep = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(sortDeep);
+    if (value !== null && typeof value === 'object')
+      return Object.fromEntries(
+        Object.keys(value)
+          .sort()
+          .map((k) => [k, sortDeep((value as Record<string, unknown>)[k])])
+      );
+    return value;
+  };
+  return JSON.stringify(sortDeep(args));
 }
 
 export class ApprovalStore {
@@ -130,12 +134,17 @@ export class ApprovalStore {
     return r;
   }
 
+  invalidateApproved(tenantId: string, id: string): void {
+    const record = this.items.get(id);
+    if (record?.tenantId === tenantId && record.status === 'approved') record.status = 'rejected';
+  }
+
   pendingForTenant(tenantId: string): ApprovalRecord[] {
     return [...this.items.values()].filter((r) => r.tenantId === tenantId && r.status === 'pending');
   }
 
   pendingApproved(): ApprovalRecord[] {
-    return [...this.items.values()].filter((r) => r.status === 'approved');
+    return [...this.items.values()].filter((r) => r.status === 'approved' && r.expiresAt > Date.now());
   }
 
   deleteTenant(tenantId: string): number {
