@@ -167,6 +167,11 @@ export function createApi(deps: ApiDeps) {
     if (!rec) return c.json({ ok: false, error: 'not_found' }, 404);
     if (!canApprove(s.role, rec.action)) return c.json({ ok: false, error: 'forbidden' }, 403);
     if (
+      deps.persistentControls &&
+      (rec.action !== 'reply_approved_faq' || rec.proposedArgs.evidence === undefined)
+    )
+      return c.json({ ok: false, error: 'official_answer_required' }, 409);
+    if (
       rec.proposedArgs.evidence !== undefined &&
       !revalidateOfficialAnswer(
         { text: rec.proposedArgs.text, evidence: rec.proposedArgs.evidence },

@@ -113,7 +113,24 @@ export async function watchApprovals(
         skipped += 1;
       }
     } catch (e) {
-      say('watch_approval_skipped=' + (e instanceof Error ? e.message : 'unknown'));
+      // Do not claim a transport success when a consumed single-use approval
+      // encounters uncertainty. The in-flight outcome needs explicit reconciliation.
+      const reason = e instanceof Error ? e.message : 'unknown';
+      say('watch_approval_skipped=' + reason);
+      if (reason.startsWith('ambiguous_send:')) {
+        try {
+          const task = await deps.tasks.getTaskScoped(a.tenantId, a.taskId);
+          if (task?.state === 'needs_approval')
+            await deps.tasks.transitionTask(
+              a.taskId,
+              'rejected',
+              Date.now(),
+              'assurance:uncertain_send_manual_reconciliation'
+            );
+        } catch {
+          /* never blindly resend */
+        }
+      }
       skipped += 1;
     }
   }

@@ -5,7 +5,7 @@ Local verification on December 29, 2026, using Node.js 24.24.0, npm 11.21.3 and 
 | Gate | Observed |
 |---|---|
 | Existing Vitest suite | 70 baseline tests passed |
-| New registry/API/transport/Access tests | 34 added; 104 total passing in 17 files |
+| New registry/API/transport/Access tests | 35 added; 105 total passing in 17 files |
 | TypeScript | Typecheck and backend build pass |
 | Dashboard bundle | Typecheck and Vite production build pass |
 | Formatting / lint | Prettier and ESLint pass after control-character validator fix |

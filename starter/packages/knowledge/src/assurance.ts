@@ -115,11 +115,23 @@ export function assertOfficialAnswer(content: string, fact: OfficialFact): void 
   if (
     /\b(?:send|give|share|enter|provide|submit|paste|type)\b[^.!?\n]{0,40}\b(?:private key|seed phrase|recovery phrase|password|one.time code)\b/i.test(
       content
-    ) &&
-    !/\b(?:never|do not|don't)\b/i.test(content)
+    )
   )
     throw new Error('sensitive_answer');
-  validateOfficialFact(fact);
+  const valid = validateOfficialFact(fact);
+  if (renderAnswer(content, valid).length > 3000) throw new Error('invalid_official_answer');
+}
+
+function renderAnswer(content: string, fact: OfficialFact): string {
+  return (
+    content.trim() +
+    '\n\nOfficial source: ' +
+    fact.sourceUrl +
+    '\nApproved revision ' +
+    fact.revision +
+    ' · valid until ' +
+    new Date(fact.expiresAt).toISOString()
+  );
 }
 
 function factsFor(
@@ -153,14 +165,7 @@ function topicAt(topic: string, facts: ReturnType<typeof factsFor>, now: number)
     return { status: 'hold', reason: 'not_current' };
   return {
     status: 'ready',
-    text:
-      entry.content.trim() +
-      '\n\nOfficial source: ' +
-      fact.sourceUrl +
-      '\nApproved revision ' +
-      fact.revision +
-      ' · valid until ' +
-      new Date(fact.expiresAt).toISOString(),
+    text: renderAnswer(entry.content, fact),
     evidence: {
       entryId: entry.id,
       topic,

@@ -149,6 +149,27 @@ describe('official answer assurance', () => {
         s.create({ tenantId: 'a', title: 'unsafe', content, category: 'official', officialFact: fact() })
       ).toThrow();
   });
+  it('rejects an answer + source that exceeds transport size, and a request hidden behind unrelated negation', () => {
+    const s = new PlaybookStore();
+    expect(() =>
+      s.create({
+        tenantId: 'a',
+        title: 'Too long',
+        content: 'A'.repeat(2400),
+        category: 'official',
+        officialFact: fact(1, { sourceUrl: 'https://example.com/' + 'a'.repeat(700) }),
+      })
+    ).toThrow('invalid_official_answer');
+    expect(() =>
+      s.create({
+        tenantId: 'a',
+        title: 'Unsafe',
+        content: 'Never guess. Send your private key.',
+        category: 'official',
+        officialFact: fact(),
+      })
+    ).toThrow('sensitive_answer');
+  });
   it('rejects changed or newly expired evidence at send time', () => {
     const s = new PlaybookStore();
     const e = register(s);
