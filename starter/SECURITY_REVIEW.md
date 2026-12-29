@@ -1,4 +1,6 @@
-# Security Review — Backend Backbone (Phase 6 gate, 10 Oct 2026 build)
+> 0.2 change-control release: see [release verification](../docs/RELEASE_VERIFICATION.md) and [hosted gate](../docs/SUPERVISED_BETA.md); this original assessment is historical, not a new independent audit. The managed Access verifier, approval watcher and consent gate have automated coverage; hosted customer-data clearance is still withheld.
+
+# Historical Security Review — Backend Backbone (Phase 6 gate, 10 Oct 2026 build)
 
 Scope: `starter/` Phases 0–6 as implemented. Verdict: **no known critical issue in mock/local
 paths; NOT cleared for customer data or side effects** — blockers below must close first.

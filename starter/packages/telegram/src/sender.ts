@@ -5,6 +5,7 @@ import { POLICY_VERSION } from '../../policy/src/registry.js';
 import type { Role } from '../../policy/src/roles.js';
 import type { SwitchState } from '../../policy/src/switches.js';
 import type { AuditPort } from '../../db/src/ports.js';
+import { canonicalArgs } from '../../policy/src/approvals.js';
 import { SendError, type SendMessageRequest, type TelegramPort } from './adapter.js';
 
 export type ExecutionState = 'proposed' | 'authorized' | 'attempted' | 'confirmed' | 'failed' | 'ambiguous';
@@ -29,13 +30,19 @@ export interface ExecutionIntent {
  */
 export class SafeSender {
   private intents = new Map<string, ExecutionIntent>();
+  private intentRequests = new Map<string, string>();
 
   constructor(
     private transport: TelegramPort,
     private approvals: ApprovalPort,
     private audit: AuditPort,
     private switches: SwitchState,
-    private guardDeps: GuardDeps
+    private guardDeps: GuardDeps,
+    private beforeSend?: (
+      tenantId: string,
+      request: SendMessageRequest,
+      approvalArgs?: Record<string, unknown>
+    ) => Promise<void>
   ) {}
 
   private intentFor(key: string): ExecutionIntent | undefined {
@@ -66,8 +73,24 @@ export class SafeSender {
     now?: number;
   }): Promise<ExecutionIntent> {
     const now = args.now ?? Date.now();
+    if (
+      args.approvalId &&
+      (!args.approvalArgs ||
+        args.approvalArgs.chatId !== args.request.chatId ||
+        args.approvalArgs.text !== args.request.text ||
+        args.approvalArgs.replyToMessageId !== args.request.replyToMessageId)
+    ) {
+      throw new Error('approval_transport_mismatch');
+    }
     const existing = this.intentFor(args.intentKey);
     if (existing) {
+      if (
+        existing.tenantId !== args.tenantId ||
+        existing.taskId !== args.taskId ||
+        existing.action !== args.action ||
+        this.intentRequests.get(args.intentKey) !== canonicalArgs({ ...args.request })
+      )
+        throw new Error('intent_scope_mismatch');
       if (existing.state === 'confirmed') return existing;
       if (existing.state === 'ambiguous') throw new Error('ambiguous_send:reconcile_required');
       if (existing.state === 'attempted') throw new Error('ambiguous_send:reconcile_required');
@@ -103,6 +126,7 @@ export class SafeSender {
       updatedAt: now,
     };
     this.intents.set(args.intentKey, intent);
+    this.intentRequests.set(args.intentKey, canonicalArgs({ ...args.request }));
     await this.audit.record({
       tenantId: args.tenantId,
       actorType: 'agent',
@@ -167,6 +191,7 @@ export class SafeSender {
     }
 
     this.switches.checkExecutable(args.tenantId);
+
     intent.state = 'authorized';
     await this.audit.record({
       tenantId: args.tenantId,
@@ -195,6 +220,7 @@ export class SafeSender {
     });
 
     try {
+      if (this.beforeSend) await this.beforeSend(args.tenantId, args.request, args.approvalArgs);
       const receipt = await this.transport.sendMessage(args.request);
       intent.state = 'confirmed';
       intent.receiptId = receipt.platformMessageId;

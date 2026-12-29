@@ -1,5 +1,6 @@
 import type { TaskStorePort, ApprovalPort, PlaybookPort } from '../../db/src/ports.js';
 import type { SafeSender } from '../../telegram/src/sender.js';
+import { revalidateOfficialAnswer } from '../../knowledge/src/assurance.js';
 import type { Role } from '../../policy/src/roles.js';
 
 export interface WatcherDeps {
@@ -8,6 +9,8 @@ export interface WatcherDeps {
   playbooks: PlaybookPort;
   sender: SafeSender;
   log?: (msg: string) => void;
+  assuranceOnly?: boolean;
+  canExecute?: (tenantId: string) => Promise<boolean>;
 }
 
 const asRecord = (v: unknown): Record<string, unknown> =>
@@ -35,15 +38,32 @@ export async function watchApprovals(
   }
   for (const a of pending) {
     try {
+      if (deps.canExecute && !(await deps.canExecute(a.tenantId))) {
+        skipped++;
+        continue;
+      }
       if (a.action === 'reply_approved_faq' || a.action === 'publish_announcement') {
+        const task = await deps.tasks.getTaskScoped(a.tenantId, a.taskId);
+        if (!task || task.state !== 'needs_approval') {
+          skipped++;
+          continue;
+        }
         const args = asRecord(a.proposedArgs);
-        await deps.approvals.consumeForExecution({
-          tenantId: a.tenantId,
-          approvalId: a.id,
-          taskId: a.taskId,
-          action: a.action,
-          actualArgs: a.proposedArgs,
-        });
+        if (
+          (deps.assuranceOnly || args.evidence !== undefined) &&
+          (a.action !== 'reply_approved_faq' ||
+            !revalidateOfficialAnswer(
+              { text: args.text, evidence: args.evidence },
+              await deps.playbooks.allForTenant(a.tenantId),
+              a.tenantId
+            ))
+        ) {
+          await deps.approvals.invalidateApproved(a.tenantId, a.id);
+          await deps.tasks.transitionTask(a.taskId, 'rejected', Date.now(), 'assurance:stale_or_conflicting');
+          skipped++;
+          continue;
+        }
+        // SafeSender consumes the exact single-use approval; never consume twice.
         await deps.sender.sendOnce({
           intentKey: `approval:${a.id}`,
           tenantId: a.tenantId,
@@ -56,15 +76,13 @@ export async function watchApprovals(
           approvalArgs: a.proposedArgs,
         });
         try {
-          const t = await deps.tasks.getTask(a.taskId);
-          if (t && (t.state === 'needs_approval' || t.state === 'processing')) {
-            await deps.tasks.transitionTask(a.taskId, 'completed', Date.now());
-          }
+          await deps.tasks.transitionTask(a.taskId, 'processing', Date.now());
+          await deps.tasks.transitionTask(a.taskId, 'completed', Date.now());
         } catch {
           /* race safe */
         }
         sent += 1;
-      } else if (a.action === 'publish_playbook_change') {
+      } else if (a.action === 'publish_playbook_change' && !deps.assuranceOnly) {
         const args = asRecord(a.proposedArgs);
         await deps.approvals.consumeForExecution({
           tenantId: a.tenantId,

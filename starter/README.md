@@ -1,5 +1,10 @@
 # Wizard Ops — product code, dashboard, and ops scripts
 
+> Historical implementation notes below refer to the 0.1 pilot, not the current release.
+> Start from the [0.2 overview](../README.md) and [supervised beta runbook](../docs/SUPERVISED_BETA.md).
+> Use `npm run demo` for the no-credentials synthetic demo. Legacy live polling is disabled;
+> existing production URLs and integrations are not verified by this branch.
+
 This folder is the whole product. The worker that reads Telegram, the packages that decide what to do, the manager console, the database migrations, the tests that prove the safety rules, and the scripts that deploy everything.
 
 > Status: working pilot, live on Cloudflare + Neon. Real Telegram traffic flows through it. The remaining gaps (managed login, supervised pilot with real communities) are listed honestly in `SECURITY_REVIEW.md`.

@@ -42,6 +42,7 @@ interface SessionCtx {
   info: SessionInfo | null;
   client: ApiClient | null;
   signIn: (token: string) => boolean;
+  signInManaged: () => Promise<boolean>;
   signOut: () => void;
 }
 
@@ -56,23 +57,40 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       : ''
   );
   const [token, setToken] = useState<string | null>(null);
+  const [managed, setManaged] = useState<SessionInfo | null>(null);
 
   const value = useMemo<SessionCtx>(() => {
-    const info = token ? parseDevToken(token) : null;
+    const info = managed ?? (token ? parseDevToken(token) : null);
     return {
       apiBase,
       setApiBase,
       token: info ? token : null,
       info,
-      client: info && token ? createClient(apiBase, token) : null,
+      client: managed ? createClient('', '') : info && token ? createClient(apiBase, token) : null,
       signIn: (t: string) => {
         if (!parseDevToken(t)) return false;
+        setManaged(null);
         setToken(t.trim());
         return true;
       },
-      signOut: () => setToken(null),
+      signInManaged: async () => {
+        try {
+          const s = await createClient('', '').status();
+          if (!VALID_ROLES.includes(s.role) || !s.userId) return false;
+          setApiBase('');
+          setToken(null);
+          setManaged({ userId: s.userId, tenantId: s.tenantId, role: s.role });
+          return true;
+        } catch {
+          return false;
+        }
+      },
+      signOut: () => {
+        if (managed) window.location.assign('/cdn-cgi/access/logout');
+        else setToken(null);
+      },
     };
-  }, [apiBase, token]);
+  }, [apiBase, token, managed]);
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

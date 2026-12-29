@@ -1,9 +1,17 @@
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { neon } from '@neondatabase/serverless';
 import { TelegramUpdateSchema } from '../../../packages/validation/src/schemas.js';
 import { loadConfig } from '../../../packages/config/src/config.js';
 import { InMemoryStore } from '../../../packages/db/src/store.js';
-import { PgTaskStore, PgPlaybooks, PgApprovals, PgAudit, PgUsage } from '../../../packages/db/src/pg.js';
+import {
+  PgTaskStore,
+  PgPlaybooks,
+  PgApprovals,
+  PgAudit,
+  PgUsage,
+  PgAssuranceControls,
+} from '../../../packages/db/src/pg.js';
 import { InMemoryQueue, type QueueMessage } from '../../../packages/queue/src/queue.js';
 import { createMemorySink } from '../../../packages/observability/src/events.js';
 import { intakeUpdate } from '../../../packages/workflows/src/intake.js';
@@ -14,6 +22,7 @@ import {
 } from '../../../packages/workflows/src/processor.js';
 import { watchApprovals, sweepTasks } from '../../../packages/workflows/src/watcher.js';
 import { createApi } from './api.js';
+import { revalidateOfficialAnswer } from '../../../packages/knowledge/src/assurance.js';
 import { PlaybookStore } from '../../../packages/knowledge/src/playbook.js';
 import { ApprovalStore } from '../../../packages/policy/src/approvals.js';
 import { AuditLog } from '../../../packages/observability/src/audit.js';
@@ -24,7 +33,6 @@ import { MembershipStore } from '../../../packages/policy/src/memberships.js';
 import { BudgetLedger } from '../../../packages/policy/src/budget.js';
 import { RateLimiter } from '../../../packages/policy/src/rateLimit.js';
 import { MockClassificationProvider, MockDraftProvider } from '../../../packages/models/src/providers.js';
-import { createRouterFromEnv } from '../../../packages/models/src/router.js';
 import { LiveTelegramAdapter } from '../../../packages/telegram/src/adapter.js';
 import { SafeSender } from '../../../packages/telegram/src/sender.js';
 
@@ -50,6 +58,14 @@ type Env = {
   MAX_MODEL_CALLS_PER_TASK?: string;
   MAX_OUTPUT_TOKENS?: string;
   TASK_QUEUE?: Queue<QueueMessage>;
+  ASSETS?: Fetcher;
+  ACCESS_ISSUER?: string;
+  ACCESS_AUDIENCE?: string;
+  ACCESS_SUBJECT_BINDINGS?: string;
+  CONSOLE_ORIGIN?: string;
+  ASSURANCE_ENABLE_TELEGRAM?: string;
+  ASSURANCE_GLOBAL_HOLD?: string;
+  ASSURANCE_PRIVACY_NOTICE_PUBLISHED?: string;
 };
 
 const app = new Hono<{ Bindings: Env }>();
@@ -65,7 +81,23 @@ const usage = new UsageLedger();
 const switches = new SwitchState();
 const members = new MembershipStore();
 
-app.route('/api', createApi({ store, playbooks, approvals, audit, usage, switches, members }));
+const localApi = createApi({ store, playbooks, approvals, audit, usage, switches, members });
+app.all('/api/*', async (c) => {
+  const env = c.env;
+  if (!env.DATABASE_URL)
+    return localApi.fetch(
+      new Request(new URL(c.req.url).origin + c.req.path.substring(4) + new URL(c.req.url).search, c.req.raw),
+      env
+    );
+  if (env.APP_ENV === 'development' || !env.APP_ENV)
+    return c.json({ ok: false, error: 'misconfigured' }, 503);
+  const db = liveStores(env);
+  const api = createApi({ ...db, members, switches, persistentControls: db.controls });
+  return api.fetch(
+    new Request(new URL(c.req.url).origin + c.req.path.substring(4) + new URL(c.req.url).search, c.req.raw),
+    env
+  );
+});
 
 export const __phase1 = { store, queue, sink };
 
@@ -94,6 +126,7 @@ function liveStores(env: Env) {
     approvals: new PgApprovals(sql),
     audit: new PgAudit(sql),
     usage: new PgUsage(sql),
+    controls: new PgAssuranceControls(sql, env.ASSURANCE_GLOBAL_HOLD !== 'false'),
   };
 }
 
@@ -113,30 +146,9 @@ function buildCtx(
     budgets,
     limiter,
   });
-  let classifier: ProcessorCtx['classifier'] = new MockClassificationProvider();
+  const classifier = new MockClassificationProvider();
   const classifierFallback = new MockClassificationProvider();
-  let drafter: ProcessorCtx['drafter'] = new MockDraftProvider();
-  try {
-    const router = createRouterFromEnv(
-      {
-        MODEL_ROUTER: env.MODEL_ROUTER,
-        GROQ_API_KEY: env.GROQ_API_KEY,
-        GEMINI_API_KEY: env.GEMINI_API_KEY,
-        OPENROUTER_API_KEY: env.OPENROUTER_API_KEY,
-        ROUTER_CLASSIFY_CHAIN: env.ROUTER_CLASSIFY_CHAIN,
-        ROUTER_DRAFT_CHAIN: env.ROUTER_DRAFT_CHAIN,
-        ROUTER_ALLOW_AUTO_ROUTER: env.ROUTER_ALLOW_AUTO_ROUTER,
-        ROUTER_MAX_ATTEMPTS_PER_CALL: env.ROUTER_MAX_ATTEMPTS_PER_CALL,
-      },
-      deps.usage
-    );
-    if (router) {
-      classifier = router.classifier;
-      drafter = router.drafter;
-    }
-  } catch {
-    // Router misconfigured: deterministic mock floor stays in place.
-  }
+  const drafter = new MockDraftProvider();
   return {
     store: deps.store,
     playbooks: deps.playbooks,
@@ -155,6 +167,7 @@ function buildCtx(
     metrics: new MetricsBoard(),
     settings: {
       autoReplyEnabled: false,
+      assuranceOnly: true,
       responseStyle: 'clear and helpful',
       processorRole: 'owner',
       processorId: 'cf-worker',
@@ -178,6 +191,7 @@ app.get('/health', (c) => {
   }
 });
 
+app.use('/webhooks/telegram', bodyLimit({ maxSize: 32 * 1024 }));
 app.post('/webhooks/telegram', async (c) => {
   let cfg;
   try {
@@ -209,12 +223,17 @@ app.post('/webhooks/telegram', async (c) => {
   // Publishes to the Cloudflare Queue when bound; outbox recovery inside.
   // Do not send a message or take moderation action from this webhook handler.
   if (c.env.DATABASE_URL) {
+    if (c.env.ASSURANCE_ENABLE_TELEGRAM !== 'true' || c.env.ASSURANCE_PRIVACY_NOTICE_PUBLISHED !== 'true')
+      return c.json({ ok: true, ignored: true, reason: 'supervised_beta_disabled' });
     const deps = liveStores(c.env);
+    if (deps.controls.globalHold()) return c.json({ ok: true, ignored: true, reason: 'global_hold' });
     const outcome = await intakeUpdate(raw, {
       store: deps.store,
       queue: new CfQueue(c.env),
       sink,
       botId: cfg.TELEGRAM_BOT_ID,
+      consentRequired: true,
+      acceptTenant: async (tenantId) => !(await deps.controls.paused(tenantId)),
     });
     if (!outcome.accepted) {
       // DB unavailable: not durably accepted; Telegram will retry.
@@ -246,9 +265,17 @@ class CfQueue {
 
 async function processOne(env: Env, msg: QueueMessage): Promise<void> {
   if (!env.DATABASE_URL || !env.TELEGRAM_BOT_TOKEN) throw new Error('cf_misconfigured');
+  if (env.ASSURANCE_ENABLE_TELEGRAM !== 'true' || env.ASSURANCE_PRIVACY_NOTICE_PUBLISHED !== 'true') return;
   const deps = liveStores(env);
   const transport = new LiveTelegramAdapter(env.TELEGRAM_BOT_TOKEN);
   const ctx = buildCtx(env, deps, transport);
+  const task = await deps.store.getTaskScoped(msg.tenantId, msg.taskId);
+  if (!task) return;
+  if (deps.controls.globalHold() || (await deps.controls.paused(msg.tenantId))) {
+    if (task.state === 'queued')
+      await deps.store.transitionTask(task.id, 'ignored', Date.now(), 'assurance:paused');
+    return;
+  }
   if (msg.text && msg.chatId && msg.updateId !== undefined) {
     (ctx.messages as MapMessageSource).set(msg.taskId, {
       text: msg.text,
@@ -273,20 +300,63 @@ async function queueHandler(batch: MessageBatch<QueueMessage>, env: Env): Promis
 
 // Cloudflare cron: approved-action execution + lease/retry sweep.
 async function scheduledHandler(env: Env): Promise<void> {
-  if (!env.DATABASE_URL || !env.TELEGRAM_BOT_TOKEN) return;
+  if (
+    !env.DATABASE_URL ||
+    !env.TELEGRAM_BOT_TOKEN ||
+    env.ASSURANCE_ENABLE_TELEGRAM !== 'true' ||
+    env.ASSURANCE_PRIVACY_NOTICE_PUBLISHED !== 'true'
+  )
+    return;
   const deps = liveStores(env);
   const transport = new LiveTelegramAdapter(env.TELEGRAM_BOT_TOKEN);
   const sw = new SwitchState();
   const budgets = new BudgetLedger(5, 2);
   const limiter = new RateLimiter(100);
-  const sender = new SafeSender(transport, deps.approvals, deps.audit, sw, {
-    switches: sw,
-    budgets,
-    limiter,
+  const sender = new SafeSender(
+    transport,
+    deps.approvals,
+    deps.audit,
+    sw,
+    {
+      switches: sw,
+      budgets,
+      limiter,
+    },
+    async (tenantId, request, approvalArgs) => {
+      if (
+        !revalidateOfficialAnswer(
+          { text: request.text, evidence: approvalArgs?.evidence },
+          await deps.playbooks.allForTenant(tenantId),
+          tenantId
+        )
+      )
+        throw new Error('assurance:source_changed');
+      if (deps.controls.globalHold() || (await deps.controls.paused(tenantId)))
+        throw new Error('assurance_on_hold');
+    }
+  );
+  await watchApprovals({
+    tasks: deps.store,
+    approvals: deps.approvals,
+    playbooks: deps.playbooks,
+    sender,
+    assuranceOnly: true,
+    canExecute: async (tenantId) => !deps.controls.globalHold() && !(await deps.controls.paused(tenantId)),
   });
-  await watchApprovals({ tasks: deps.store, approvals: deps.approvals, playbooks: deps.playbooks, sender });
   await sweepTasks(deps.store);
 }
+
+// The staging dashboard bundle is static (no credentials); API requests still
+// require validated Access assertions on the same origin. Disable public indexation.
+app.get('/', async (c) => {
+  if (!c.env.ASSETS) return c.notFound();
+  const response = await c.env.ASSETS.fetch(c.req.raw);
+  const headers = new Headers(response.headers);
+  headers.set('X-Robots-Tag', 'noindex, nofollow');
+  headers.set('Cache-Control', 'private, no-store');
+  return new Response(response.body, { status: response.status, headers });
+});
+app.get('/assets/*', (c) => (c.env.ASSETS ? c.env.ASSETS.fetch(c.req.raw) : c.notFound()));
 
 const workerApp = Object.assign(app, {
   queue: queueHandler,

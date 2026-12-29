@@ -777,3 +777,144 @@ dfn {
     transition: none !important;
   }
 }
+
+/* Support Assurance: editorial, data-dense rather than flashy. */
+.assurance-workspace {
+  display: grid;
+  gap: 1.15rem;
+}
+.assurance-hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #101d2d;
+  color: #fff;
+  padding: clamp(1rem, 3vw, 2rem);
+  box-shadow: 0 15px 40px #142a4020;
+  border: 1px solid #2e4057;
+}
+.assurance-hero h1 {
+  font-size: clamp(1.9rem, 5vw, 3rem);
+  letter-spacing: -0.045em;
+  line-height: 1.05;
+}
+.eyebrow {
+  letter-spacing: 0.11em;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #87d6ca;
+}
+.assurance-hero > p:not(.eyebrow) {
+  color: #c0d0e0;
+  max-width: 65ch;
+}
+.assurance-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.7rem;
+  margin: 1.3rem 0;
+}
+.assurance-stats > div {
+  padding: 0.8rem;
+  border: 1px solid #34475d;
+  border-radius: 9px;
+  background: #1b2b3c;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.assurance-stats strong {
+  font-size: clamp(1.5rem, 3vw, 2.4rem);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: #a5f3d8;
+}
+.assurance-stats span {
+  color: #d4e0ec;
+  font-size: 0.78rem;
+}
+.assurance-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.8rem;
+}
+.assurance-form {
+  max-width: 780px;
+  display: grid;
+  gap: 0.65rem;
+}
+.assurance-form textarea {
+  resize: vertical;
+}
+.assurance-form button {
+  justify-self: start;
+}
+.assurance-result {
+  border-left: 4px solid var(--signal);
+  background: var(--signal-wash);
+  margin-top: 1rem;
+  padding: 1rem;
+  border-radius: 0 9px 9px 0;
+}
+.assurance-result h3 {
+  margin-top: 0.65rem;
+}
+.assurance-result pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.assurance-topic {
+  padding: 0.65rem 0.8rem;
+  margin: 0.45rem 0;
+  background: var(--surface-sunken);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  align-items: center;
+}
+.assurance-topic .small {
+  flex-basis: 100%;
+}
+.assurance-entry {
+  overflow-wrap: anywhere;
+}
+.entry-head {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+@media (max-width: 540px) {
+  .assurance-grid {
+    grid-template-columns: 1fr;
+  }
+  .assurance-stats {
+    gap: 0.35rem;
+  }
+  .assurance-stats > div {
+    padding: 0.55rem;
+  }
+  .assurance-stats span {
+    font-size: 0.7rem;
+  }
+}
+
+.assurance-form input:not([type='checkbox']),
+.assurance-form textarea {
+  width: 100%;
+  min-height: 44px;
+  font: inherit;
+  padding: 0.68rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  background: var(--surface);
+}
+.assurance-form input:focus,
+.assurance-form textarea:focus {
+  border-color: var(--signal);
+  outline: none;
+  box-shadow: var(--focus-ring);
+}

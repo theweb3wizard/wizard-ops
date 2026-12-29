@@ -1,81 +1,93 @@
-# Wizard Ops
+# Wizard Ops — Web3 Support Assurance
 
-An AI assistant that helps small Web3 communities handle the repetitive parts of running a Telegram group. Answering the same questions. Greeting new members. Flagging things a moderator should look at. Writing the weekly summary nobody has time to write.
+**Keep protocol support answers current, verifiable and human-approved during launches, migrations, upgrades and incidents.**
 
-The boring work that eats a community manager's day. That is the whole job description.
+Wizard Ops is open-source support change-control software by [The Web3 Wizard](https://theweb3wizard.xyz/), an AI-native Web3 product studio. It is intended for protocol teams, wallet providers, infrastructure operators and community-management agencies that need to explain sensitive changes accurately, without entrusting a language model with the authority to invent answers or publish them.
 
-## Why this exists
+> **Release status:** 0.2 supervised-beta candidate. The credential-free local demo is runnable today; hosted customer-data and Telegram delivery require the staging release gate below. No claims of production adoption, audited security, guaranteed uptime or financial advice are made.
 
-Running a Telegram community looks simple from the outside. Inside, it is the same ten questions every day, new members joining at odd hours, spam showing up at worse hours, and important messages getting buried before anyone with answers sees them.
+## Why it exists
 
-Most bots try to fix this by being clever. Wizard Ops tries something simpler. It only answers from notes your team has approved. When it does not know something, it says so and hands it to a human. Anything serious, like removing someone or announcing something officially, always waits for a person to approve it first.
+An incorrect token migration address, stale staking instruction, or conflicting incident announcement can expose members to scams and send support teams back into firefighting. An ordinary FAQ bot may be helpful when nothing changes; at a protocol cutover, the right answer is sometimes to say nothing until an authorized person verifies it.
 
-I am still building this out, so treat everything here as a working pilot, not a finished product.
+Wizard Ops models **official answers as immutable, time-bound revisions**. It deterministically matches phrases to a topic, checks that exactly one approved revision is valid now, and returns the precise answer and its source. A human reviews the answer before any allowed delivery. There is no LLM call on this supervised official-answer path.
 
-## How it works
+| Need | Wizard Ops behavior |
+| --- | --- |
+| Track changing knowledge | Topic, revision, source URL, effective UTC time, mandatory expiry, immutable answer |
+| Unknown or contradictory guidance | No response generated; task escalates/holds rather than guessing |
+| Approval | Owner/admin approves each revision; official answer proposals require second, per-message review |
+| Stale approvals | Re-check current revision and exact answer immediately before sending |
+| Auditor visibility | Tenant-scoped policy outcomes, approval trail and evidence in proposed arguments |
+| Low overhead | No paid model required for the official-answer path; local demo needs no credentials |
 
-Three pieces do all the work:
+## Run the safe local demo
 
-1. **Telegram** is where your members already are. The bot reads messages there and replies there.
-2. **Cloudflare** runs the code. No server to babysit.
-3. **Neon** (Postgres) remembers everything. Tasks, approved answers, approvals, usage.
+Requirements: Node.js **22.12+** and npm. Run:
 
-A message comes in. The worker checks which community it belongs to and whether that community is paused. It saves the message once (duplicates get ignored, Telegram retries a lot). A small task pipeline classifies it, looks up your approved notes, and drafts a reply. Then code, not the AI, decides what happens next. Low risk reply that your team enabled? It sends. Anything else? It becomes a draft or an approval waiting in the dashboard.
+    git clone https://github.com/theweb3wizard/wizard-ops.git
+    cd wizard-ops/starter
+    npm ci
+    npm ci --prefix apps/dashboard
+    npm run demo
 
-The AI proposes. The code disposes. That separation is the most important design decision in this repo.
+Open **http://127.0.0.1:8787**. Sign in with the documented synthetic-only development credential:
 
-## The dashboard
+    dev-demo-owner-demo
 
-A web console for the team. Connect a community. Write and approve the notes the bot is allowed to use. Review drafts. Approve or reject the serious actions. See what the bot did, what it cost, and pause everything with one button.
+Select **Official answer registry** in the sidebar. Try the fictional questions "Where are the migration instructions?" and "What is the bridge status?". The first is ready for review; the second is held because its revision expired. Create a new synthetic revision, approve it, preview it, then archive it and preview again.
 
-## The AI side (costs nothing)
+The local server listens only on loopback. It uses in-memory synthetic examples and does **not** send any messages or call models. Local edits disappear on restart. Do not enter actual customer messages, wallets, secrets or personal data.
 
-There is no paid model bill here. Out of the box the bot runs on a deterministic mock brain, which sounds unimpressive until you realize what it buys you. Every test runs free. Every behavior is repeatable. Nothing invents facts.
+## What is implemented
 
-When you want real language understanding, there is a free model router instead of one expensive provider:
+- Deterministic support assurance core: source URL validation, explicit aliases, half-open validity windows, revision uniqueness, conflicting-topic/overlapping-revision hold, sensitive query hold, before-send evidence revalidation.
+- Tenant-scoped registry, preview, version approval and archive API and responsive manager dashboard.
+- Version metadata and pause-state migration for Neon PostgreSQL.
+- Cloudflare Access signed-JWT verification (issuer, audience, signature, expiry, pinned subject-to-tenant-role mapping). Auth configuration and browser-protected deployment still need staging verification.
+- Consent-gated Telegram intake, draft-first workflow and single-use exact-argument delivery controls. Disabled by default in hosted mode and no unapproved automatic ban/mute/financial action.
+- Local-only synthetic demo and automated tests.
 
-- **Groq (`gpt-oss-20b`)** classifies incoming messages. Small, fast, and strict about returning valid JSON, which is all classification needs.
-- **Gemini Flash-Lite** writes the drafts. Big daily free allowance, huge context window, so your notes fit easily.
-- **OpenRouter free models** are the overflow lane. Useful, but the free roster changes without warning and the daily limit is shared, so they back up the first two instead of leading.
-- **Mock plus human handoff** is the floor. If every model is down or rate limited, the bot escalates to a person. It never guesses.
+Existing legacy mock/support workflows remain as testable source. The old live polling script is disabled because the prior architecture relied on developer sessions and auto-mapped unknown chats. See [SAFE deployment](docs/SUPERVISED_BETA.md).
 
-Why not OpenRouter for everything? I looked into it properly (see `docs/10_MODEL_ROUTING_RESEARCH.md`). The free tier gives one shared bucket of about 50 requests a day, failed requests burn quota too, and models rotate in and out. That is fine as a spare tire. It is not an engine. Groq and Gemini each give their own much larger daily allowances, so splitting the work across them holds up under real traffic.
+## Build and validation
 
-Set `MODEL_ROUTER=multi` and add the free keys to turn it on. Details are in `starter/README.md`.
+    cd starter
+    npm test
+    npm run typecheck
+    npm run build
+    npm run lint
+    npm run format:check
+    npm --prefix apps/dashboard run build
 
-## Current status
+CI is configured at the repository root. Read [release verification](docs/RELEASE_VERIFICATION.md) for exact checks and remaining limits. The local deterministic tests are not a substitute for a live infrastructure drill or independent security review.
 
-Working local pilot. The bot polls Telegram, processes messages through the full pipeline against a real Neon database, drafts from approved knowledge, and sends only what a manager approves. 70 unit tests plus a live database integration test, all passing.
+## Repository map
 
-Not done yet: 24/7 cloud hosting (it runs on my machine for now), a managed login provider (development tokens only), and a supervised pilot with real communities. The full picture, including what is blocked and why, lives in `docs/08_PROGRESS_AND_HANDOFF.md`.
+- [starter/packages/knowledge/src/assurance.ts](starter/packages/knowledge/src/assurance.ts) — deterministic registry validation, resolution and evidence checks.
+- [starter/packages/workflows/src/processor.ts](starter/packages/workflows/src/processor.ts) — supervised incoming request decision.
+- [starter/packages/workflows/src/watcher.ts](starter/packages/workflows/src/watcher.ts) — fresh evidence and approval before delivery.
+- [starter/apps/worker/src/api.ts](starter/apps/worker/src/api.ts) — tenant-scoped API.
+- [starter/apps/dashboard](starter/apps/dashboard/) — React manager console, including the official answer registry.
+- [starter/migrations](starter/migrations/) — additive schema migrations, not automatically applied on deployment.
+- [starter/tests](starter/tests/) — executable tests.
+- [docs/SUPERVISED_BETA.md](docs/SUPERVISED_BETA.md) — runbook, scope, setup and limitations.
+- [docs/PRODUCT.md](docs/PRODUCT.md) — target problem, tradeoffs, commercial pilot experiment and FAQs.
 
-## Run it yourself
+## Frequently asked questions
 
-You need free accounts for Telegram (a bot from BotFather), Neon (a Postgres project), and optionally Groq plus Google AI Studio for the real AI brain. Everything has a free tier.
+**Is Wizard Ops an AI moderation bot?** The supervised release focuses on official answer assurance and incident/migration support. It uses deterministic phrase resolution for exact approved text, refuses uncertain cases and does not automatically moderate users.
 
-```powershell
-cd starter
-Copy-Item .env.example .env
-# fill in TELEGRAM_BOT_TOKEN, DATABASE_URL, and whichever AI keys you have
-npm install
-node scripts/migrate.cjs
-node scripts/run-live.cjs
-```
+**Does it require a paid API key?** No for the local demo and official-answer resolution. Cloudflare/Neon hosted limits, managed login, Telegram and deployment costs depend on your selected infrastructure.
 
-Then open Telegram and message your bot. In another terminal, `cd apps/dashboard && npm install && npm run dev` for the console.
+**Can the bot approve its own replies?** No. The current official-answer path requires a permitted human to approve the exact proposed message. The source, expiry and revision are rechecked before an attempted send. The model is not a signing or financial authority.
 
-Full setup, environment tables, and commands are in `starter/README.md`.
+**Does it certify that a URL is safe or an on-chain address is correct?** No. It checks URL shape and metadata; humans must verify the authentic protocol source. It never executes wallet transactions.
 
-## Repo map
+**Can I deploy it to customers now?** Run the local demo and tests; then follow the staging gate. Do not expose dev credentials or enable live Telegram before privacy, identity, managed deployment, database and rollback drills pass.
 
-- `starter/` is the product. Worker, packages, dashboard, migrations, tests, scripts.
-- `docs/` holds the decisions behind the code. Product choices, technical blueprint, build order, handoffs, threat model, model research. Start with `docs/06_DECISION_REGISTER.md` if you want the short version.
-- `starter/tests/` holds the proof. Policy gates, tenant isolation, idempotency, grounding, budgets, evals.
+## Author, contribution and license
 
-## A note on safety
+Created by [Khalid Murtala / The Web3 Wizard](https://github.com/theweb3wizard). Learn about the studio's [Web3 engineering services](https://theweb3wizard.xyz/) and its [Spellbook developer tools](https://spellbook.theweb3wizard.xyz/).
 
-This bot can talk to your members, so it is built paranoid. Unknown actions are denied by default. Punitive actions need a named human approval that expires. Every community's data is strictly separated. Secrets live in environment variables and secret storage, never in code (this repo has been scanned, and there are none here). The prelaunch security review is at `starter/SECURITY_REVIEW.md`, including the blockers I have not cleared yet. I would rather list them than pretend they do not exist.
-
-## FAQ
-
-Short answers live in `docs/FAQ.md`.
+Community contributions are welcome. See [CONTRIBUTING](CONTRIBUTING.md), [SECURITY](SECURITY.md) and the [MIT license](LICENSE). Third-party dependencies retain their respective licenses.

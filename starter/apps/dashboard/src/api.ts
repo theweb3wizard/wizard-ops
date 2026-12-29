@@ -4,6 +4,9 @@
  */
 import type {
   ApprovalsResp,
+  AssuranceResponse,
+  AssuranceResult,
+  OfficialFact,
   ApproveEcho,
   AuditResp,
   KnowledgeResp,
@@ -30,7 +33,7 @@ async function call<T>(base: string, token: string, path: string, init?: Request
       ...init,
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`,
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(init?.headers ?? {}),
       },
     });
@@ -52,7 +55,15 @@ export interface ApiClient {
   approveConfirm(id: string): Promise<ApproveEcho>;
   reject(id: string): Promise<{ ok: boolean }>;
   knowledge(): Promise<KnowledgeResp>;
-  createKnowledge(input: { title: string; content: string; category: string }): Promise<{
+  assurance(): Promise<AssuranceResponse>;
+  previewOfficial(question: string): Promise<{ ok: boolean; result: AssuranceResult }>;
+  archiveKnowledge(id: string): Promise<{ ok: boolean }>;
+  createKnowledge(input: {
+    title: string;
+    content: string;
+    category: string;
+    officialFact?: OfficialFact;
+  }): Promise<{
     ok: boolean;
     entry: import('./types').KnowledgeEntry;
   }>;
@@ -76,6 +87,9 @@ export function createClient(base: string, token: string): ApiClient {
       post<ApproveEcho>(`/api/approvals/${encodeURIComponent(id)}/approve`, { confirm: true }),
     reject: (id: string) => post<{ ok: boolean }>(`/api/approvals/${encodeURIComponent(id)}/reject`, {}),
     knowledge: () => call<KnowledgeResp>(base, token, '/api/knowledge'),
+    assurance: () => call<AssuranceResponse>(base, token, '/api/assurance'),
+    previewOfficial: (question) => post('/api/assurance/preview', { question }),
+    archiveKnowledge: (id) => post('/api/knowledge/' + encodeURIComponent(id) + '/archive', {}),
     createKnowledge: (input) => post('/api/knowledge', input),
     approveKnowledge: (id: string) => post(`/api/knowledge/${encodeURIComponent(id)}/approve`, {}),
     pause: () => post('/api/pause', {}),
@@ -144,6 +158,43 @@ export function explainError(err: unknown): ErrorGuidance {
         title: 'Server misconfigured',
         happened: 'The server refused to operate rather than run unsafely. Nothing was changed.',
         next: 'Ask the operator to check server environment configuration, then retry.',
+      };
+    case 'invalid_source':
+      return {
+        title: 'Use a verified official HTTPS source',
+        happened: 'The source URL was rejected. No revision was saved.',
+        next: 'Enter a full HTTPS web link with no login details, custom port, or local address.',
+      };
+    case 'invalid_effective_window':
+      return {
+        title: 'Invalid validity window',
+        happened: 'The dates do not define an eligible release window.',
+        next: 'Choose an expiry after the start time, at most 366 days apart.',
+      };
+    case 'invalid_topic':
+    case 'invalid_revision':
+    case 'invalid_aliases':
+    case 'duplicate_aliases':
+    case 'duplicate_official_revision':
+      return {
+        title: 'Revise the topic, revision or matching phrases',
+        happened: 'The registry did not accept the metadata.',
+        next: 'Use a lowercase hyphenated topic, a unique positive revision and 1–12 different phrases.',
+      };
+    case 'links_belong_in_source':
+    case 'sensitive_answer':
+    case 'invalid_official_answer':
+      return {
+        title: 'Review the exact answer',
+        happened: 'Unsafe or invalid answer text was held.',
+        next: 'Use plain approved text, the dedicated official source field, and never request credentials.',
+      };
+    case 'official_fact_expired':
+    case 'official_answer_stale_or_conflicting':
+      return {
+        title: 'This official revision is not current',
+        happened: 'The previous approval cannot authorize a fresh answer.',
+        next: 'Review active revisions, archive overlap and create a new proposal under current guidance.',
       };
     case 'invalid_entry:empty':
       return {
